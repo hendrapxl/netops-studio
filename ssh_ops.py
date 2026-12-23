@@ -1,4 +1,4 @@
-"""Read-only multi-vendor SSH operations, parsers, config diffing, backups, and live topology discovery."""
+"""Read-only multi-vendor SSH operations, parsers, config diffing, backups, and full live topology discovery."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from netmiko import ConnectHandler
 
 from storage import (
     BACKUPS_DIR,
+    enrich_device_metadata,
     ensure_dirs,
     find_latest_audit_status,
     get_device_by_ip,
@@ -209,8 +210,87 @@ def _safe_send(conn, cmd: str, timeout: int = 35) -> str:
 
 
 # ---------------------------------------------------------------------------
-# CLI Parsers (Cisco/Aruba/MikroTik/Multi-vendor)
+# Hardware, PoE, Interface & Endpoint Classification Parsers
 # ---------------------------------------------------------------------------
+def parse_version_info(txt: str, dtype: str = "cisco_ios") -> dict[str, str]:
+    info = {"model": "", "os": "", "sn": "", "uptime": ""}
+    t = txt or ""
+    if dtype == "mikrotik_routeros":
+        m = re.search(r"board-name:\s*(.+)", t, re.I)
+        if m:
+            info["model"] = m.group(1).strip()
+        m = re.search(r"version:\s*(\S+)", t, re.I)
+        if m:
+            info["os"] = f"RouterOS {m.group(1).strip()}"
+        m = re.search(r"uptime:\s*(\S+)", t, re.I)
+        if m:
+            info["uptime"] = m.group(1).strip()
+        return info
+    if dtype == "fortinet":
+        m = re.search(r"Version:\s*(\S+\s+v[\d.]+[^\n]*)", t, re.I)
+        if m:
+            info["os"] = m.group(1).strip()[:32]
+        m = re.search(r"Serial-Number:\s*(\S+)", t, re.I)
+        if m:
+            info["sn"] = m.group(1).strip()
+        return info
+    if dtype == "aruba_aoscx":
+        m = re.search(r"Product Name\s*:\s*(.+)", t, re.I)
+        if m:
+            info["model"] = m.group(1).strip()
+        m = re.search(r"Version\s*:\s*(\S+)", t, re.I)
+        if m:
+            info["os"] = m.group(1).strip()
+        m = re.search(r"Serial Number\s*:\s*(\S+)", t, re.I)
+        if m:
+            info["sn"] = m.group(1).strip()
+        return info
+
+    # Cisco IOS / IOS-XE / NX-OS / Arista / generic
+    m_mod = re.search(r"Model [Nn]umber\s*:\s*(\S+)", t)
+    if not m_mod:
+        m_mod = re.search(r"cisco\s+(WS-C\S+|C\d{4}\S*|ISR\S+|ASR\S+|N\dK\S+)", t, re.I)
+    if m_mod:
+        info["model"] = m_mod.group(1).strip()
+
+    m_os = re.search(r"Version\s+([0-9][^\s,]+)", t)
+    if m_os:
+        prefix = "IOS-XE " if "ios-xe" in t.lower() else ("NX-OS " if "nx-os" in t.lower() else "IOS ")
+        info["os"] = f"{prefix}{m_os.group(1).strip()}"
+
+    m_sn = re.search(r"System [Ss]erial [Nn]umber\s*:\s*(\S+)", t)
+    if not m_sn:
+        m_sn = re.search(r"Processor board ID\s+(\S+)", t)
+    if m_sn:
+        info["sn"] = m_sn.group(1).strip()
+
+    m_up = re.search(r"uptime is\s+(.+)", t, re.I)
+    if m_up:
+        info["uptime"] = m_up.group(1).strip()
+    return info
+
+
+def parse_poe_budget(txt: str) -> dict[str, float]:
+    out = {"available_w": 0.0, "used_w": 0.0, "remaining_w": 0.0}
+    m = re.search(
+        r"Available:\s*([\d.]+)\s*\(w\).*?Used:\s*([\d.]+)\s*\(w\).*?Remaining:\s*([\d.]+)\s*\(w\)",
+        txt or "",
+        re.I | re.S,
+    )
+    if m:
+        out["available_w"] = float(m.group(1))
+        out["used_w"] = float(m.group(2))
+        out["remaining_w"] = float(m.group(3))
+        return out
+    # Alternate table format (e.g. 2960X/3850 stack)
+    m2 = re.search(r"^\s*\d+\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*$", txt or "", re.M)
+    if m2:
+        out["available_w"] = float(m2.group(1))
+        out["used_w"] = float(m2.group(2))
+        out["remaining_w"] = float(m2.group(3))
+    return out
+
+
 def parse_status(txt: str) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for line in (txt or "").splitlines():
@@ -244,14 +324,9 @@ def parse_mikrotik_interfaces(txt: str) -> list[dict[str, str]]:
             continue
         flags_m = re.match(r"^\d+\s+([A-Z]+)\s+", line)
         flags = flags_m.group(1) if flags_m else ""
-        if "X" in flags:
-            status = "disabled"
-        elif "R" in flags:
-            status = "connected"
-        else:
-            status = "notconnect"
+        status = "disabled" if "X" in flags else ("connected" if "R" in flags else "notconnect")
         m_type = re.search(r"type=(\S+)", line)
-        m_comment = re.search(r"comment=\"([^\"]*)\"", line)
+        m_comment = re.search(r'comment="([^"]*)"', line)
         rows.append(
             {
                 "port": m_name.group(1),
@@ -270,10 +345,10 @@ def parse_mikrotik_neighbors(txt: str) -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {}
     for blk in re.split(r"\n\s*\d+\s+", "\n" + (txt or "")):
         im = re.search(r"interface=([^\s]+)", blk)
-        idm = re.search(r"identity=\"?([^\"\n]+?)\"?(?:\s+\w+=|\n|$)", blk)
+        idm = re.search(r'identity="?([^"\n]+?)"?(?:\s+\w+=|\n|$)', blk)
         adm = re.search(r"address=(\d+\.\d+\.\d+\.\d+)", blk)
-        plm = re.search(r"platform=\"?([^\"\n]+?)\"?(?:\s+\w+=|\n|$)", blk)
-        inm = re.search(r"interface-name=\"?([^\"\n]+?)\"?(?:\s+\w+=|\n|$)", blk)
+        plm = re.search(r'platform="?([^"\n]+?)"?(?:\s+\w+=|\n|$)', blk)
+        inm = re.search(r'interface-name="?([^"\n]+?)"?(?:\s+\w+=|\n|$)', blk)
         if im and idm:
             lport = im.group(1).split(",")[0].strip()
             out[lport] = {
@@ -373,6 +448,136 @@ def parse_mac_table(txt: str) -> dict[str, list[dict[str, str]]]:
                 }
             )
     return by_port
+
+
+def _short_vendor(vendor: str) -> str:
+    if not vendor:
+        return ""
+    v = vendor.strip()
+    for pat, rep in (
+        ("Hangzhou Hikvision", "Hikvision"),
+        ("Zhejiang Dahua", "Dahua"),
+        ("Zhejiang Uniview", "Uniview"),
+        ("Aruba, a Hewlett Packard", "Aruba HPE"),
+        ("Hewlett Packard Enterprise", "HPE"),
+        ("Hewlett Packard", "HP"),
+        ("Seiko Epson", "Epson"),
+        ("Routerboard.com", "MikroTik"),
+        ("Realtek Semiconductor", "Realtek"),
+        ("Intel Corporate", "Intel"),
+        ("LCFC / Lenovo", "Lenovo"),
+        ("ASUSTek COMPUTER", "ASUS"),
+        ("GIGA-BYTE TECHNOLOGY", "Gigabyte"),
+        ("Micro-Star INTL", "MSI"),
+        ("Yealink (Xiamen)", "Yealink"),
+        ("Grandstream Networks", "Grandstream"),
+        ("Axis Communications", "Axis"),
+        ("TP-LINK TECHNOLOGIES", "TP-Link"),
+        ("Ubiquiti Inc", "Ubiquiti"),
+        ("Cisco Systems", "Cisco"),
+        ("Brother Industries", "Brother"),
+        ("Zebra Technologies", "Zebra"),
+        ("Canon Inc", "Canon"),
+        ("Ricoh Company", "Ricoh"),
+        ("Kyocera", "Kyocera"),
+        ("Synology", "Synology"),
+        ("QNAP", "QNAP"),
+        ("VMware", "VMware"),
+        ("Dell Inc", "Dell"),
+        ("Apple, Inc", "Apple"),
+        ("HP Inc", "HP"),
+    ):
+        if pat.lower() in v.lower():
+            return rep
+    return v.split(",")[0][:22]
+
+
+def classify_endpoint(
+    cdp: dict[str, str] | None,
+    lldp: dict[str, str] | None,
+    macs: list[dict[str, str]],
+    poe: dict[str, str] | None,
+    desc: str = "",
+    vlan: str = "",
+    port: str = "",
+) -> dict[str, str]:
+    """Classify a connected port device into AP / CCTV / PC / Phone / Printer / Server / Switch / Device."""
+    desc_l = (desc or "").lower()
+    poe_on = bool(poe and poe.get("oper") == "on")
+
+    # 1. CDP / LLDP neighbors take priority
+    if cdp:
+        blob = f"{cdp.get('name', '')} {cdp.get('platform', '')} {desc_l}".lower()
+        short_name = cdp.get("name", "").split(".")[0]
+        if any(k in blob for k in ("air-", "ap-", "aruba", "uap", "unifi", "ruckus", "c91", "access point")) or re.search(r"\bap\d+", blob):
+            return {"category": "AP", "icon": "aruba-ap", "label": short_name or f"AP ({port})", "vendor": _short_vendor(cdp.get("platform", "")) or "Wi-Fi AP", "detail": cdp.get("platform", "")}
+        if any(k in blob for k in ("phone", "sep", "yealink", "polycom", "grandstream")):
+            return {"category": "Phone", "icon": "ip-phone", "label": short_name or f"Phone ({port})", "vendor": cdp.get("platform", "IP Phone"), "detail": cdp.get("platform", "")}
+        if "core" in blob or "6300" in blob or "3850" in blob or "9300" in blob:
+            return {"category": "Switch", "icon": "sw-core", "label": short_name, "vendor": cdp.get("platform", ""), "detail": cdp.get("platform", "")}
+        if any(k in blob for k in ("router", "mikrotik", "isr", "asr", "edgeconnect")):
+            return {"category": "Router", "icon": "router-box", "label": short_name, "vendor": cdp.get("platform", ""), "detail": cdp.get("platform", "")}
+        return {"category": "Switch", "icon": "sw-l2", "label": short_name, "vendor": cdp.get("platform", ""), "detail": cdp.get("platform", "")}
+
+    if lldp and (lldp.get("name") or lldp.get("description")):
+        blob = f"{lldp.get('name', '')} {lldp.get('description', '')} {desc_l}".lower()
+        short_name = (lldp.get("name") or "").split(".")[0] or f"LLDP ({port})"
+        if any(k in blob for k in ("aruba", "ap-", "air-", "uap", "unifi", "ruckus", "eap", "wireless", "access point")) or re.search(r"\bap\d+", blob):
+            return {"category": "AP", "icon": "aruba-ap", "label": short_name, "vendor": _short_vendor(lldp.get("description", "")) or "Wi-Fi AP", "detail": lldp.get("description", "")[:32]}
+        if any(k in blob for k in ("phone", "yealink", "polycom", "grandstream", "voip")):
+            return {"category": "Phone", "icon": "ip-phone", "label": short_name, "vendor": "IP Phone", "detail": lldp.get("description", "")[:32]}
+        if "core" in blob or "jl6" in blob or "6300" in blob:
+            return {"category": "Switch", "icon": "sw-core", "label": short_name, "vendor": lldp.get("description", "")[:28], "detail": lldp.get("description", "")[:32]}
+        if any(k in blob for k in ("switch", "catalyst", "c2960", "c9200", "ex2300")):
+            return {"category": "Switch", "icon": "sw-l2", "label": short_name, "vendor": lldp.get("description", "")[:28], "detail": lldp.get("description", "")[:32]}
+        if any(k in blob for k in ("hikvision", "dahua", "axis", "uniview", "camera", "cctv")):
+            return {"category": "CCTV", "icon": "cctv-cam", "label": short_name, "vendor": _short_vendor(lldp.get("description", "")) or "CCTV", "detail": lldp.get("description", "")[:32]}
+
+    # 2. MAC OUI + PoE + Port description classification
+    if not macs:
+        if poe_on:
+            return {"category": "PoE Device", "icon": "endpoint-generic", "label": desc or f"PoE ({port})", "vendor": "PoE Active", "detail": f"{poe.get('watts')}W"}
+        return {"category": "", "icon": "", "label": "", "vendor": "", "detail": ""}
+
+    if len(macs) > 3 and vlan != "trunk":
+        return {
+            "category": "Hub/Switch",
+            "icon": "sw-l2",
+            "label": desc or f"Multi-MAC ({port})",
+            "vendor": f"{len(macs)} MACs",
+            "detail": f"{len(macs)} learned MACs",
+        }
+
+    primary = macs[0]
+    raw_vendor = primary.get("vendor") or ""
+    sv = _short_vendor(raw_vendor)
+    vblob = f"{raw_vendor} {desc_l}".lower()
+
+    if any(k in vblob for k in ("hikvision", "dahua", "axis", "uniview", "hanwha", "bosch", "vivotek", "tiandy", "ezviz", "imou", "reolink", "foscam", "cctv", "camera", "ipcam", "nvr")):
+        return {"category": "CCTV", "icon": "cctv-cam", "label": desc or f"CCTV {port}", "vendor": sv or "IP Camera", "detail": primary["mac"]}
+
+    if any(k in vblob for k in ("aruba", "ruckus", "ubiquiti", "meraki", "mist", "aerohive", "cambium", "wifi", "wlan", "access point")) or re.search(r"\bap\b|ap[-_]", desc_l):
+        return {"category": "AP", "icon": "aruba-ap", "label": desc or f"AP {port}", "vendor": sv or "Wi-Fi AP", "detail": primary["mac"]}
+
+    if any(k in vblob for k in ("yealink", "polycom", "grandstream", "avaya", "fanvil", "mitel", "snom", "ip phone", "voip", "telp")):
+        return {"category": "Phone", "icon": "ip-phone", "label": desc or f"Phone {port}", "vendor": sv or "IP Phone", "detail": primary["mac"]}
+
+    if any(k in vblob for k in ("epson", "canon", "brother", "zebra", "xerox", "ricoh", "kyocera", "lexmark", "konica", "honeywell", "sato", "printer", "print")):
+        return {"category": "Printer", "icon": "printer-box", "label": desc or f"Printer {port}", "vendor": sv or "Printer", "detail": primary["mac"]}
+
+    if any(k in vblob for k in ("vmware", "synology", "qnap", "supermicro", "super micro", "proxmox", "server", "esxi", "nas")):
+        return {"category": "Server", "icon": "server-box", "label": desc or f"Server {port}", "vendor": sv or "Server", "detail": primary["mac"]}
+
+    if any(k in vblob for k in ("intel", "realtek", "dell", "lenovo", "lcfc", "asus", "gigabyte", "giga-byte", "msi", "micro-star", "apple", "acer", "hp inc", "hewlett packard", "microsoft", "quanta", "compal", "wistron", "foxconn", "liteon", "azurewave", "tp-link", "pc ", "desktop", "laptop", "workstation", "user")):
+        return {"category": "PC", "icon": "pc-workstation", "label": desc or f"PC {port}", "vendor": sv or "PC/Client", "detail": primary["mac"]}
+
+    return {
+        "category": "AP" if poe_on else "Device",
+        "icon": "aruba-ap" if poe_on and any(k in desc_l for k in ("ap", "wifi", "wlan")) else "endpoint-generic",
+        "label": desc or f"Host {port}",
+        "vendor": sv or "Unknown OUI",
+        "detail": primary["mac"],
+    }
 
 
 def parse_hostname(run_cfg: str) -> str:
@@ -503,7 +708,7 @@ def inspect_switch(
         else:
             cmds = {
                 "clock": "show clock",
-                "version": "show version | include uptime|restarted|Model number|System serial",
+                "version": "show version",
                 "hostname": "show running-config | include ^hostname",
                 "status": "show interfaces status",
                 "trunk": "show interfaces trunk",
@@ -527,6 +732,10 @@ def inspect_switch(
         hn = parse_hostname(raw["hostname"])
     if not hn or hn == "UNKNOWN":
         hn = dev.get("hostname", ip)
+
+    vinfo = parse_version_info(raw["version"], dtype)
+    poe_budget = parse_poe_budget(raw["poe"])
+    enrich_device_metadata(ip, model=vinfo["model"], ios=vinfo["os"], sn=vinfo["sn"], hostname=hn)
 
     if dtype == "mikrotik_routeros":
         st_rows = parse_mikrotik_interfaces(raw["status"])
@@ -559,14 +768,19 @@ def inspect_switch(
         cd = cdp_map.get(p)
         ll = lldp_map.get(p)
         macs = mac_map.get(p, [])
+        cls = (
+            classify_endpoint(cd, ll, macs, po, desc=row.get("name", ""), vlan=row.get("vlan", ""), port=p)
+            if row["status"] == "connected"
+            else {"category": "", "icon": "", "label": "", "vendor": "", "detail": ""}
+        )
         neighbor = ""
         if cd:
             neighbor = f"{cd.get('protocol', 'CDP')}: {cd['name'].split('.')[0]} [{short_intf(cd['remote_port'])}]"
         elif ll and ll["name"]:
             neighbor = f"LLDP: {ll['name'].split('.')[0]} [{short_intf(ll['remote_port'])}]"
         elif macs and len(macs) <= 2:
-            v = macs[0]["vendor"]
-            neighbor = f"MAC: {macs[0]['mac']}" + (f" ({v[:28]})" if v else "")
+            v = _short_vendor(macs[0]["vendor"])
+            neighbor = f"MAC: {macs[0]['mac']}" + (f" ({v})" if v else "")
         elif macs:
             neighbor = f"{len(macs)} MACs"
 
@@ -578,6 +792,8 @@ def inspect_switch(
                 "lldp": ll,
                 "mac_count": len(macs),
                 "macs": macs[:10],
+                "device_type_tag": cls["category"],
+                "device_icon": cls["icon"],
                 "neighbor_summary": neighbor,
             }
         )
@@ -587,6 +803,13 @@ def inspect_switch(
         "hostname": hn,
         "device_type": dtype,
         "clock": raw["clock"].strip(),
+        "device_info": {
+            "model": vinfo["model"] or dev.get("model", ""),
+            "os": vinfo["os"] or dev.get("ios", ""),
+            "sn": vinfo["sn"] or dev.get("sn", ""),
+            "uptime": vinfo["uptime"],
+            "poe_budget": poe_budget,
+        },
         "version_summary": raw["version"].strip()[:1200],
         "summary": {
             "total_ports": len(ports),
@@ -998,22 +1221,38 @@ def _poll_neighbors_one(
         "ip": ip,
         "hostname": dev.get("hostname", ip),
         "model": dev.get("model", ""),
+        "ios": dev.get("ios", ""),
+        "sn": dev.get("sn", ""),
         "role": dev.get("role", "Access / Dist (L2)"),
         "icon": dev.get("icon", ""),
+        "ports_summary": "",
+        "poe_summary": "",
         "ok": False,
         "error": "",
         "neighbors": [],
+        "endpoints": [],
     }
     try:
         conn, dtype = connect_device(ip, creds=creds, profile_id=profile_id)
         try:
             if dtype == "mikrotik_routeros":
                 id_raw = _safe_send(conn, "/system identity print", 20)
+                ver_raw = _safe_send(conn, "/system resource print", 20)
+                st_raw = _safe_send(conn, "/interface print terse", 25)
+                nb_raw = _safe_send(conn, "/ip neighbor print detail", 25)
                 m = re.search(r"name:\s*(\S+)", id_raw)
                 if m:
                     rec["hostname"] = m.group(1)
-                nb_raw = _safe_send(conn, "/ip neighbor print detail", 25)
+                vi = parse_version_info(ver_raw, dtype)
+                rec["model"] = vi["model"] or rec["model"]
+                rec["ios"] = vi["os"] or rec["ios"]
+                st_rows = parse_mikrotik_interfaces(st_raw)
+                up_cnt = sum(1 for r in st_rows if r["status"] == "connected")
+                rec["ports_summary"] = f"{up_cnt}/{len(st_rows)} Up" if st_rows else ""
                 for lport, info in parse_mikrotik_neighbors(nb_raw).items():
+                    cls = classify_endpoint(
+                        {"name": info["name"], "platform": info["platform"]}, None, [], None, port=lport
+                    )
                     rec["neighbors"].append(
                         {
                             "local_port": lport,
@@ -1021,30 +1260,68 @@ def _poll_neighbors_one(
                             "remote_name": info["name"],
                             "remote_ip": info["ip"],
                             "remote_model": info["platform"],
+                            "remote_icon": cls["icon"],
+                            "vlan": "",
+                            "poe_watts": "",
                             "protocol": info["protocol"],
                         }
                     )
+                enrich_device_metadata(ip, model=rec["model"], ios=rec["ios"], sn=rec["sn"], hostname=rec["hostname"])
                 rec["ok"] = True
                 return rec
 
             if dtype == "aruba_aoscx":
                 hn = _safe_send(conn, "show hostname", 20).strip()
+                ver_raw = _safe_send(conn, "show version", 25)
                 cdp_raw = _safe_send(conn, "show cdp neighbor-info detail", 25)
                 lldp_raw = _safe_send(conn, "show lldp neighbor-info detail", 25)
+                st_raw = ""
+                poe_raw = ""
+                mac_raw = ""
             else:
                 hn = parse_hostname(_safe_send(conn, "show running-config | include ^hostname", 20))
+                ver_raw = _safe_send(conn, "show version", 30)
+                st_raw = _safe_send(conn, "show interfaces status", 25)
+                poe_raw = _safe_send(conn, "show power inline", 25)
                 cdp_raw = _safe_send(conn, "show cdp neighbors detail", 25)
                 lldp_raw = _safe_send(conn, "show lldp neighbors detail", 25)
+                mac_raw = _safe_send(conn, "show mac address-table dynamic", 25)
+
             if hn and hn != "UNKNOWN":
                 rec["hostname"] = hn
+            vi = parse_version_info(ver_raw, dtype)
+            rec["model"] = vi["model"] or rec["model"]
+            rec["ios"] = vi["os"] or rec["ios"]
+            rec["sn"] = vi["sn"] or rec["sn"]
+            enrich_device_metadata(ip, model=rec["model"], ios=rec["ios"], sn=rec["sn"], hostname=rec["hostname"])
+
+            st_rows = parse_status(st_raw)
+            st_map = {short_intf(r["port"]): r for r in st_rows}
+            poe_map = {short_intf(k): v for k, v in parse_poe(poe_raw).items()}
+            poe_budget = parse_poe_budget(poe_raw)
             cdp_map = parse_cdp(cdp_raw)
             lldp_map = parse_lldp(lldp_raw)
-            seen_ports: set[str] = set()
+            mac_map = parse_mac_table(mac_raw)
+
+            if st_rows:
+                up_cnt = sum(1 for r in st_rows if r["status"] == "connected")
+                rec["ports_summary"] = f"{up_cnt}/{len(st_rows)} Up"
+            poe_on_cnt = sum(1 for p in poe_map.values() if p["oper"] == "on")
+            poe_sum_w = round(sum(float(p["watts"]) for p in poe_map.values() if p["oper"] == "on"), 1)
+            if poe_budget["available_w"] > 0:
+                rec["poe_summary"] = f"⚡PoE {poe_budget['used_w']:.1f}/{poe_budget['available_w']:.0f}W ({poe_on_cnt}p)"
+            elif poe_on_cnt > 0:
+                rec["poe_summary"] = f"⚡PoE {poe_sum_w:.1f}W ({poe_on_cnt}p)"
+
+            neighbor_ports: set[str] = set()
             for lport, info in cdp_map.items():
                 rname = info["name"].split(".")[0].strip()
                 if not rname:
                     continue
-                seen_ports.add(lport)
+                neighbor_ports.add(lport)
+                po = poe_map.get(lport)
+                st_r = st_map.get(lport, {})
+                cls = classify_endpoint(info, None, mac_map.get(lport, []), po, desc=st_r.get("name", ""), vlan=st_r.get("vlan", ""), port=lport)
                 rec["neighbors"].append(
                     {
                         "local_port": lport,
@@ -1052,15 +1329,23 @@ def _poll_neighbors_one(
                         "remote_name": rname,
                         "remote_ip": info.get("ip", ""),
                         "remote_model": info.get("platform", ""),
+                        "remote_icon": cls["icon"],
+                        "vendor": cls["vendor"],
+                        "vlan": st_r.get("vlan", ""),
+                        "poe_watts": po["watts"] if po and po["oper"] == "on" else "",
                         "protocol": "CDP",
                     }
                 )
             for lport, info in lldp_map.items():
-                if lport in seen_ports:
+                if lport in neighbor_ports:
                     continue
                 rname = info["name"].split(".")[0].strip()
                 if not rname:
                     continue
+                neighbor_ports.add(lport)
+                po = poe_map.get(lport)
+                st_r = st_map.get(lport, {})
+                cls = classify_endpoint(None, info, mac_map.get(lport, []), po, desc=st_r.get("name", ""), vlan=st_r.get("vlan", ""), port=lport)
                 rec["neighbors"].append(
                     {
                         "local_port": lport,
@@ -1068,7 +1353,39 @@ def _poll_neighbors_one(
                         "remote_name": rname,
                         "remote_ip": info.get("ip", ""),
                         "remote_model": info.get("description", "")[:32],
+                        "remote_icon": cls["icon"],
+                        "vendor": cls["vendor"],
+                        "vlan": st_r.get("vlan", ""),
+                        "poe_watts": po["watts"] if po and po["oper"] == "on" else "",
                         "protocol": "LLDP",
+                    }
+                )
+
+            # Discover ALL remaining connected non-trunk endpoints (AP, CCTV, PC, Phone, Printer, Server, Host)
+            for r in st_rows:
+                lp = short_intf(r["port"])
+                if r["status"] != "connected" or lp in neighbor_ports:
+                    continue
+                if lp.startswith("Po") or r["vlan"] == "trunk":
+                    continue
+                macs = mac_map.get(lp, [])
+                po = poe_map.get(lp)
+                if not macs and not (po and po["oper"] == "on"):
+                    continue
+                cls = classify_endpoint(None, None, macs, po, desc=r.get("name", ""), vlan=r.get("vlan", ""), port=lp)
+                if not cls["icon"]:
+                    continue
+                rec["endpoints"].append(
+                    {
+                        "local_port": lp,
+                        "label": cls["label"],
+                        "category": cls["category"],
+                        "icon": cls["icon"],
+                        "vendor": cls["vendor"],
+                        "mac": macs[0]["mac"] if macs else "",
+                        "vlan": r.get("vlan", ""),
+                        "speed": r.get("speed", ""),
+                        "poe_watts": po["watts"] if po and po["oper"] == "on" else "",
                     }
                 )
             rec["ok"] = True
@@ -1085,7 +1402,8 @@ def discover_topology(
     title: str = "",
     theme: str = "light",
     mode: str = "saved",
-    include_aps: bool = False,
+    include_aps: bool = True,
+    include_endpoints: bool = True,
     save: bool = False,
     creds: dict[str, Any] | None = None,
     profile_id: str | None = None,
@@ -1102,7 +1420,7 @@ def discover_topology(
         if not k:
             return
         if k in nodes_map:
-            for field in ("ip", "model", "role", "icon"):
+            for field in ("ip", "model", "ios", "sn", "role", "icon", "vendor", "mac", "ports_summary", "poe_summary"):
                 if not nodes_map[k].get(field) and data.get(field):
                     nodes_map[k][field] = data[field]
             return
@@ -1110,9 +1428,11 @@ def discover_topology(
 
     if mode == "saved":
         devs = [d for d in ws["devices"] if not sc or d.get("site_code", "").upper() == sc]
+        selected_hostnames: set[str] | None = None
         if ips:
             ip_set = {x.strip() for x in ips if x.strip()}
             devs = [d for d in devs if d.get("ip") in ip_set]
+            selected_hostnames = {d["hostname"].lower() for d in devs}
         for d in devs:
             _add_node(
                 d["hostname"],
@@ -1121,6 +1441,8 @@ def discover_topology(
                     "hostname": d["hostname"],
                     "ip": d.get("ip", ""),
                     "model": d.get("model", ""),
+                    "ios": d.get("ios", ""),
+                    "sn": d.get("sn", ""),
                     "role": d.get("role", ""),
                     "icon": d.get("icon", ""),
                 },
@@ -1130,6 +1452,8 @@ def discover_topology(
             da = re.sub(r"\s*\([^)]*\)", "", lk.get("device_a", "")).strip()
             db = re.sub(r"\s*\([^)]*\)", "", lk.get("device_b", "")).strip()
             if not da or not db:
+                continue
+            if selected_hostnames is not None and da.lower() not in selected_hostnames and db.lower() not in selected_hostnames:
                 continue
             _add_node(da, {"id": da, "hostname": da, "ip": "", "model": "", "role": ""})
             _add_node(db, {"id": db, "hostname": db, "ip": "", "model": "", "role": ""})
@@ -1149,7 +1473,11 @@ def discover_topology(
                 ap_name = ap.get("name", "")
                 if not ap_name:
                     continue
+                sw_name = ap.get("switch", "")
+                if selected_hostnames is not None and sw_name.lower() not in selected_hostnames:
+                    continue
                 is_off = "off" in str(ap.get("status", "")).lower() or "down" in str(ap.get("status", "")).lower()
+                poe_raw = str(ap.get("poe", "")).replace("W", "").strip()
                 _add_node(
                     ap_name,
                     {
@@ -1158,10 +1486,10 @@ def discover_topology(
                         "ip": ap.get("ip", ""),
                         "model": ap.get("model", "Access Point"),
                         "role": "Access Point",
+                        "vendor": "Wi-Fi AP",
                         "icon": "aruba-ap-off" if is_off else "aruba-ap",
                     },
                 )
-                sw_name = ap.get("switch", "")
                 if sw_name:
                     links.append(
                         {
@@ -1170,10 +1498,14 @@ def discover_topology(
                             "port_a": ap.get("port", ""),
                             "port_b": "eth0",
                             "label": ap.get("speed", ""),
+                            "poe_watts": poe_raw if poe_raw.replace(".", "", 1).isdigit() else "",
                             "category": "AP",
                         }
                     )
-        final_title = title or f"{smeta['name']} ({sc or 'Workspace'}) — Network Topology"
+        if selected_hostnames is not None and len(devs) == 1:
+            final_title = title or f"{devs[0]['hostname']} ({devs[0]['ip']}) — Network Topology"
+        else:
+            final_title = title or f"{smeta['name']} ({sc or 'Workspace'}) — Network Topology"
         source_lbl = "saved-links"
     else:
         target_ips = [x.strip() for x in (ips or []) if x and x.strip()]
@@ -1183,8 +1515,10 @@ def discover_topology(
                 for d in ws["devices"]
                 if d.get("site_code", "").upper() == sc and d.get("ssh_supported", True)
             ]
+        if not target_ips and not sc:
+            target_ips = [d["ip"] for d in ws["devices"] if d.get("ssh_supported", True)]
         if not target_ips:
-            raise ValueError("Select at least 1 SSH-reachable device for live CDP/LLDP discovery.")
+            raise ValueError("Add or select at least 1 SSH-reachable device for live discovery.")
 
         poll_results: list[dict[str, Any]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=10) as ex:
@@ -1200,16 +1534,23 @@ def discover_topology(
                     "hostname": pr["hostname"],
                     "ip": pr["ip"],
                     "model": pr["model"],
+                    "ios": pr["ios"],
+                    "sn": pr["sn"],
                     "role": pr["role"],
                     "icon": pr["icon"],
+                    "ports_summary": pr["ports_summary"],
+                    "poe_summary": pr["poe_summary"],
                 },
             )
             if not pr["ok"]:
                 warnings.append(f"{pr['hostname']} ({pr['ip']}): {pr['error']}")
                 continue
+
             for nb in pr["neighbors"]:
                 rn = nb["remote_name"]
-                if not include_aps and re.search(r"-AP\d+", rn, re.I):
+                r_icon = nb.get("remote_icon", "")
+                is_ap_nb = r_icon in ("aruba-ap", "aruba-ap-off") or bool(re.search(r"-AP\d+", rn, re.I))
+                if is_ap_nb and not include_aps:
                     continue
                 _add_node(
                     rn,
@@ -1218,8 +1559,9 @@ def discover_topology(
                         "hostname": rn,
                         "ip": nb["remote_ip"],
                         "model": nb["remote_model"],
-                        "role": "",
-                        "icon": "",
+                        "vendor": nb.get("vendor", ""),
+                        "role": "Access Point" if is_ap_nb else "",
+                        "icon": r_icon,
                     },
                 )
                 links.append(
@@ -1228,11 +1570,48 @@ def discover_topology(
                         "to": rn,
                         "port_a": nb["local_port"],
                         "port_b": nb["remote_port"],
+                        "vlan": nb.get("vlan", ""),
+                        "poe_watts": nb.get("poe_watts", ""),
                         "label": nb["protocol"],
-                        "category": "CDP/LLDP",
+                        "category": "AP" if is_ap_nb else "CDP/LLDP",
                     }
                 )
-        final_title = title or f"Live Discovery — {smeta['name'] if sc else f'{len(target_ips)} Devices'}"
+
+            if include_endpoints:
+                for ep in pr["endpoints"]:
+                    is_ap_ep = ep["icon"] in ("aruba-ap", "aruba-ap-off")
+                    if is_ap_ep and not include_aps:
+                        continue
+                    nid = f"{pr['hostname']}__{ep['local_port']}"
+                    _add_node(
+                        nid,
+                        {
+                            "id": nid,
+                            "hostname": ep["label"],
+                            "ip": "",
+                            "mac": ep["mac"],
+                            "vendor": f"{ep['category']} · {ep['vendor']}".strip(" ·"),
+                            "role": ep["category"],
+                            "icon": ep["icon"],
+                        },
+                    )
+                    links.append(
+                        {
+                            "from": pr["hostname"],
+                            "to": nid,
+                            "port_a": ep["local_port"],
+                            "port_b": "",
+                            "vlan": ep["vlan"],
+                            "poe_watts": ep["poe_watts"],
+                            "label": ep["speed"],
+                            "category": ep["category"],
+                        }
+                    )
+
+        if len(target_ips) == 1 and poll_results:
+            final_title = title or f"Live Discovery — {poll_results[0]['hostname']} ({target_ips[0]})"
+        else:
+            final_title = title or f"Live Discovery — {smeta['name'] if sc else f'{len(target_ips)} Device(s)'}"
         source_lbl = "live-discovery"
 
     nodes = list(nodes_map.values())

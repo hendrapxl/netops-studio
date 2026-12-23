@@ -1,8 +1,10 @@
 """Isometric SVG topology engine and gallery asset manager.
 
 Embeds reusable 3D isometric network icon symbols (core/access/PoE/CCTV switches,
-SD-WAN, ISP modem, AP active/offline, WLC, firewall, server) directly into each
-generated SVG so exported files stay crisp, standalone, and offline-friendly.
+SD-WAN, ISP modem, cloud WAN, router, firewall, VPN gateway, load balancer, WLC,
+server, AP active/offline, CCTV camera, PC workstation, IP phone, printer, generic
+endpoint) directly into each generated SVG so exported files stay crisp, standalone,
+and offline-friendly.
 """
 
 from __future__ import annotations
@@ -10,7 +12,6 @@ from __future__ import annotations
 import base64
 import html
 import json
-import math
 import re
 import threading
 import uuid
@@ -23,7 +24,7 @@ from storage import TOPOLOGIES_DIR, ensure_dirs
 _LOCK = threading.RLock()
 META_FILE = TOPOLOGIES_DIR / "meta.json"
 
-# Reusable SVG <defs> symbols extracted from isometric network diagrams + firewall/server
+# Reusable SVG <defs> symbols — 20 standalone isometric icons
 ISOMETRIC_DEFS = """  <defs>
     <filter id="ap-shadow" x="-15%" y="-15%" width="135%" height="140%">
       <feDropShadow dx="1" dy="3" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.18"/>
@@ -110,15 +111,15 @@ ISOMETRIC_DEFS = """  <defs>
     <g id="aruba-ap" filter="url(#ap-shadow)">
       <rect x="2" y="2" width="44" height="44" rx="9" fill="url(#ap-face)" stroke="#94A3B8" stroke-width="1.2"/>
       <rect x="6" y="6" width="36" height="36" rx="7" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
-      <text x="24" y="27" fill="#94A3B8" font-size="8" font-weight="700" text-anchor="middle">aruba</text>
-      <circle cx="13" cy="34" r="1.8" fill="#22C55E"/>
-      <circle cx="19" cy="34" r="1.8" fill="#22C55E"/>
+      <text x="24" y="27" fill="#64748B" font-size="8.2" font-weight="700" text-anchor="middle">Wi-Fi AP</text>
+      <circle cx="14" cy="35" r="1.8" fill="#22C55E"/>
+      <circle cx="20" cy="35" r="1.8" fill="#22C55E"/>
     </g>
 
     <g id="aruba-ap-off">
       <rect x="2" y="2" width="44" height="44" rx="9" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="4,3"/>
-      <text x="24" y="27" fill="#94A3B8" font-size="8" font-weight="700" text-anchor="middle">aruba</text>
-      <circle cx="13" cy="34" r="1.8" fill="#94A3B8"/>
+      <text x="24" y="27" fill="#94A3B8" font-size="8" font-weight="700" text-anchor="middle">AP OFF</text>
+      <circle cx="14" cy="35" r="1.8" fill="#94A3B8"/>
     </g>
 
     <g id="wlc-box">
@@ -194,6 +195,54 @@ ISOMETRIC_DEFS = """  <defs>
       <circle cx="17" cy="26" r="1.6" fill="#4ADE80"/>
       <circle cx="17" cy="34" r="1.6" fill="#38BDF8"/>
     </g>
+
+    <g id="cctv-cam" filter="url(#ap-shadow)">
+      <rect x="4" y="28" width="10" height="12" rx="2" fill="#475569" stroke="#1E293B" stroke-width="1"/>
+      <line x1="14" y1="33" x2="21" y2="27" stroke="#64748B" stroke-width="4" stroke-linecap="round"/>
+      <polygon points="14,17 42,8 49,21 21,30" fill="#F8FAFC" stroke="#334155" stroke-width="1.2"/>
+      <polygon points="14,17 21,30 16,32 9,19" fill="#CBD5E1" stroke="#334155" stroke-width="1.1"/>
+      <ellipse cx="45.5" cy="14.5" rx="4.5" ry="7.2" transform="rotate(-22 45.5 14.5)" fill="#0F172A" stroke="#334155" stroke-width="1"/>
+      <circle cx="46" cy="14" r="2.6" fill="#38BDF8"/>
+      <circle cx="26" cy="17" r="1.8" fill="#EF4444"/>
+      <text x="27" y="42" fill="#475569" font-size="6.8" font-weight="700" text-anchor="middle">CCTV</text>
+    </g>
+
+    <g id="pc-workstation" filter="url(#ap-shadow)">
+      <rect x="6" y="4" width="44" height="28" rx="3" fill="#1E293B" stroke="#0F172A" stroke-width="1.3"/>
+      <rect x="9" y="7" width="38" height="22" rx="1.5" fill="#0EA5E9"/>
+      <rect x="12" y="10" width="16" height="4" rx="1" fill="#E0F2FE" fill-opacity="0.85"/>
+      <rect x="12" y="16" width="24" height="3" rx="1" fill="#BAE6FD" fill-opacity="0.7"/>
+      <rect x="23" y="32" width="10" height="6" fill="#475569"/>
+      <polygon points="12,38 44,38 49,44 7,44" fill="#64748B" stroke="#334155" stroke-width="1"/>
+      <circle cx="28" cy="29.5" r="0.9" fill="#4ADE80"/>
+    </g>
+
+    <g id="ip-phone" filter="url(#ap-shadow)">
+      <polygon points="10,20 44,20 48,40 6,40" fill="#1E293B" stroke="#0F172A" stroke-width="1.2"/>
+      <rect x="19" y="23" width="21" height="10" rx="1.5" fill="#38BDF8"/>
+      <rect x="8" y="8" width="36" height="10" rx="4" fill="#334155" stroke="#0F172A" stroke-width="1.2"/>
+      <circle cx="22" cy="36" r="1.2" fill="#94A3B8"/>
+      <circle cx="27" cy="36" r="1.2" fill="#94A3B8"/>
+      <circle cx="32" cy="36" r="1.2" fill="#94A3B8"/>
+      <circle cx="37" cy="36" r="1.2" fill="#4ADE80"/>
+    </g>
+
+    <g id="printer-box" filter="url(#ap-shadow)">
+      <rect x="15" y="4" width="26" height="11" rx="1" fill="#FFFFFF" stroke="#64748B" stroke-width="1"/>
+      <polygon points="6,19 50,19 54,13 10,13" fill="#CBD5E1" stroke="#475569" stroke-width="1.1"/>
+      <rect x="6" y="19" width="44" height="19" rx="2" fill="#475569" stroke="#1E293B" stroke-width="1.2"/>
+      <rect x="14" y="28" width="28" height="12" rx="1" fill="#F8FAFC" stroke="#334155" stroke-width="1"/>
+      <line x1="18" y1="32" x2="36" y2="32" stroke="#94A3B8" stroke-width="1.2"/>
+      <line x1="18" y1="35" x2="32" y2="35" stroke="#94A3B8" stroke-width="1.2"/>
+      <circle cx="43" cy="23.5" r="1.8" fill="#22C55E"/>
+    </g>
+
+    <g id="endpoint-generic" filter="url(#ap-shadow)">
+      <rect x="8" y="8" width="36" height="28" rx="6" fill="#E2E8F0" stroke="#475569" stroke-width="1.3"/>
+      <rect x="14" y="14" width="24" height="16" rx="3" fill="#334155"/>
+      <circle cx="26" cy="22" r="4" fill="#38BDF8"/>
+      <circle cx="38" cy="31" r="1.6" fill="#22C55E"/>
+    </g>
   </defs>"""
 
 # Geometry (width, height, layer) for each icon symbol
@@ -213,7 +262,14 @@ ICON_META: dict[str, dict[str, Any]] = {
     "server-box": {"label": "Server / Rack Host", "w": 64, "h": 60, "layer": 3, "category": "Compute"},
     "aruba-ap": {"label": "Access Point (Online)", "w": 48, "h": 48, "layer": 4, "category": "Wireless"},
     "aruba-ap-off": {"label": "Access Point (Offline)", "w": 48, "h": 48, "layer": 4, "category": "Wireless"},
+    "cctv-cam": {"label": "CCTV / IP Camera", "w": 54, "h": 46, "layer": 4, "category": "Security"},
+    "pc-workstation": {"label": "PC / Workstation", "w": 56, "h": 48, "layer": 4, "category": "Endpoint"},
+    "ip-phone": {"label": "IP Phone (VoIP)", "w": 52, "h": 46, "layer": 4, "category": "Voice"},
+    "printer-box": {"label": "Network Printer", "w": 56, "h": 46, "layer": 4, "category": "Endpoint"},
+    "endpoint-generic": {"label": "Generic Endpoint / IoT", "w": 52, "h": 44, "layer": 4, "category": "Endpoint"},
 }
+
+ENDPOINT_ICONS = {"aruba-ap", "aruba-ap-off", "cctv-cam", "pc-workstation", "ip-phone", "printer-box", "endpoint-generic"}
 
 
 def get_icon_catalog() -> dict[str, Any]:
@@ -247,6 +303,16 @@ def _guess_icon(node: dict[str, Any]) -> str:
         return "wlc-box"
     if any(k in blob for k in ("mikrotik", "router", "ccr", "rb4", "rb5", "isr", "asr", "vyos", "edgerouter", "mx2", "mx4")):
         return "router-box"
+    if any(k in blob for k in ("hikvision", "dahua", "axis", "uniview", "ip camera", "cctv cam")):
+        return "cctv-cam"
+    if any(k in blob for k in ("yealink", "polycom", "grandstream", "ip phone", "voip")):
+        return "ip-phone"
+    if any(k in blob for k in ("printer", "epson", "zebra", "canon", "brother", "ricoh", "kyocera")):
+        return "printer-box"
+    if any(k in blob for k in ("workstation", "desktop", "laptop", "pc-")):
+        return "pc-workstation"
+    if any(k in blob for k in ("access point", "air-", "uap", "unifi", "ruckus", "eap", "c91", "ap-", "wifi ap")):
+        return "aruba-ap-off" if "off" in str(node.get("status", "")).lower() else "aruba-ap"
     if "core" in blob or "l3" in blob or "6300" in blob or "3850" in blob or "9300" in blob:
         return "sw-core"
     if "instant on" in blob or "1930" in blob:
@@ -255,7 +321,7 @@ def _guess_icon(node: dict[str, Any]) -> str:
         return "sw-cctv"
     if "server" in blob and "accs" not in blob and "switch" not in blob and "ws-c" not in blob:
         return "server-box"
-    if "ap" in blob.split("-") or "access point" in blob:
+    if re.search(r"\bap\d*\b", blob):
         return "aruba-ap-off" if "off" in str(node.get("status", "")).lower() else "aruba-ap"
     return "sw-l2"
 
@@ -285,15 +351,21 @@ def render_topology_svg(
             "label_fg": "#F1F5F9",
             "meta_fg": "#93C5FD",
             "muted_fg": "#94A3B8",
+            "card_bg": "#111C33",
+            "card_border": "#243659",
             "pill_bg": "#0F172A",
             "pill_border": "#334155",
             "pill_fg": "#CBD5E1",
+            "poe_bg": "#451A03",
+            "poe_border": "#F59E0B",
+            "poe_fg": "#FCD34D",
             "legend_bg": "#111C33",
             "legend_border": "#1E293B",
             "link_core": "#60A5FA",
             "link_wan": "#F87171",
             "link_access": "#64748B",
             "link_ap": "#2DD4BF",
+            "link_poe": "#F59E0B",
             "zone_bg": "#0F172A",
             "zone_border": "#1E293B",
         }
@@ -308,15 +380,21 @@ def render_topology_svg(
             "label_fg": "#0F172A",
             "meta_fg": "#1D4ED8",
             "muted_fg": "#64748B",
+            "card_bg": "#F8FAFC",
+            "card_border": "#CBD5E1",
             "pill_bg": "#FFFFFF",
             "pill_border": "#CBD5E1",
             "pill_fg": "#334155",
+            "poe_bg": "#FFFBEB",
+            "poe_border": "#D97706",
+            "poe_fg": "#B45309",
             "legend_bg": "#F8FAFC",
             "legend_border": "#E2E8F0",
             "link_core": "#2563EB",
             "link_wan": "#DC2626",
             "link_access": "#475569",
             "link_ap": "#0D9488",
+            "link_poe": "#D97706",
             "zone_bg": "#F8FAFC",
             "zone_border": "#E2E8F0",
         }
@@ -337,7 +415,13 @@ def render_topology_svg(
             "hostname": str(raw.get("hostname") or nid).strip(),
             "ip": str(raw.get("ip") or "").strip(),
             "model": str(raw.get("model") or "").strip(),
+            "ios": str(raw.get("ios") or raw.get("os") or "").strip(),
+            "sn": str(raw.get("sn") or "").strip(),
             "role": str(raw.get("role") or "").strip(),
+            "vendor": str(raw.get("vendor") or "").strip(),
+            "mac": str(raw.get("mac") or "").strip(),
+            "ports_summary": str(raw.get("ports_summary") or "").strip(),
+            "poe_summary": str(raw.get("poe_summary") or "").strip(),
             "icon": icon,
             "w": imeta["w"],
             "h": imeta["h"],
@@ -357,8 +441,14 @@ def render_topology_svg(
                 "id": "empty",
                 "hostname": "No devices found",
                 "ip": "",
-                "model": "Import devices or run live CDP/LLDP discovery",
+                "model": "Import devices or run live discovery",
+                "ios": "",
+                "sn": "",
                 "role": "",
+                "vendor": "",
+                "mac": "",
+                "ports_summary": "",
+                "poe_summary": "",
                 "icon": "sw-l2",
                 "w": 82,
                 "h": 48,
@@ -368,17 +458,16 @@ def render_topology_svg(
             }
         )
 
-    # Group by layer and compute wrapped rows for large layers
     layers: dict[int, list[dict[str, Any]]] = {i: [] for i in range(5)}
     for n in norm_nodes:
         layers[n["layer"]].append(n)
 
-    max_per_row = {0: 8, 1: 6, 2: 6, 3: 8, 4: 10}
-    x_gap = {0: 210, 1: 270, 2: 260, 3: 245, 4: 170}
-    row_height = {0: 155, 1: 175, 2: 195, 3: 190, 4: 165}
+    max_per_row = {0: 8, 1: 6, 2: 5, 3: 6, 4: 10}
+    x_gap = {0: 215, 1: 280, 2: 290, 3: 285, 4: 185}
+    row_height = {0: 165, 1: 195, 2: 235, 3: 235, 4: 180}
 
     layer_rows: dict[int, list[list[dict[str, Any]]]] = {}
-    max_canvas_w = 1400
+    max_canvas_w = 1520
     for lyr in range(5):
         items = layers[lyr]
         if not items:
@@ -387,21 +476,21 @@ def render_topology_svg(
         chunks = [items[i : i + cap] for i in range(0, len(items), cap)]
         layer_rows[lyr] = chunks
         for ch in chunks:
-            w_needed = len(ch) * x_gap[lyr] + 220
+            w_needed = len(ch) * x_gap[lyr] + 240
             if w_needed > max_canvas_w:
                 max_canvas_w = w_needed
 
-    canvas_w = max(1400, min(3800, max_canvas_w))
-    margin_x = 110
-    cur_y = 145
+    canvas_w = max(1520, min(4200, max_canvas_w))
+    margin_x = 125
+    cur_y = 148
     layer_bands: list[tuple[int, float, float]] = []
 
     layer_names = {
         0: "WAN / ISP LAYER",
-        1: "EDGE / SD-WAN / SECURITY",
+        1: "EDGE / ROUTER / SD-WAN / SECURITY",
         2: "CORE LAYER",
-        3: "DISTRIBUTION / ACCESS LAYER",
-        4: "WIRELESS / ENDPOINTS",
+        3: "DISTRIBUTION / ACCESS SWITCH LAYER",
+        4: "WIRELESS AP / CCTV / PC / ENDPOINTS",
     }
 
     for lyr in range(5):
@@ -409,7 +498,7 @@ def render_topology_svg(
         if not chunks:
             continue
         band_top = cur_y - 36
-        for r_idx, ch in enumerate(chunks):
+        for ch in chunks:
             count = len(ch)
             usable_w = canvas_w - 2 * margin_x
             step = min(x_gap[lyr], usable_w / max(count, 1)) if count > 1 else 0
@@ -419,10 +508,10 @@ def render_topology_svg(
                 n["x"] = start_x + c_idx * step
                 n["y"] = cur_y + 28
             cur_y += row_height[lyr]
-        layer_bands.append((lyr, band_top, cur_y - 16))
-        cur_y += 28
+        layer_bands.append((lyr, band_top, cur_y - 12))
+        cur_y += 30
 
-    canvas_h = max(720, int(cur_y + 115))
+    canvas_h = max(780, int(cur_y + 120))
 
     def _resolve_node(ref: str) -> dict[str, Any] | None:
         key = (ref or "").strip().lower()
@@ -433,9 +522,9 @@ def render_topology_svg(
             return node_by_key[short]
         return None
 
-    # Deduplicate valid links
     valid_links: list[dict[str, Any]] = []
     seen_edges: set[tuple[str, str, str, str]] = set()
+    poe_link_count = 0
     for lk in links:
         a = _resolve_node(lk.get("from") or lk.get("device_a") or "")
         b = _resolve_node(lk.get("to") or lk.get("device_b") or "")
@@ -448,6 +537,14 @@ def render_topology_svg(
         if edge_key in seen_edges:
             continue
         seen_edges.add(edge_key)
+        poe_w = str(lk.get("poe_watts") or "").strip()
+        has_poe = False
+        try:
+            has_poe = float(poe_w) > 0
+        except ValueError:
+            has_poe = False
+        if has_poe:
+            poe_link_count += 1
         valid_links.append(
             {
                 "a": a,
@@ -456,10 +553,11 @@ def render_topology_svg(
                 "port_b": pb,
                 "label": str(lk.get("label") or lk.get("media") or "").strip(),
                 "category": str(lk.get("category") or "").strip(),
+                "vlan": str(lk.get("vlan") or "").strip(),
+                "poe_watts": poe_w if has_poe else "",
             }
         )
 
-    # Assemble SVG
     ts = datetime.now().strftime("%Y-%m-%d %H:%M")
     parts: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {canvas_w} {canvas_h}" '
@@ -471,18 +569,13 @@ def render_topology_svg(
         "  .topo-node:hover .node-halo { stroke-opacity: 0.9; }",
         "</style>",
         f'<rect x="0" y="0" width="{canvas_w}" height="{canvas_h}" fill="{pal["bg"]}"/>',
-    ]
-
-    # Subtle dot grid
-    parts.append(
         f'<pattern id="grid-dots" width="28" height="28" patternUnits="userSpaceOnUse">'
         f'<circle cx="2" cy="2" r="1" fill="{pal["grid"]}"/></pattern>'
-        f'<rect x="0" y="0" width="{canvas_w}" height="{canvas_h}" fill="url(#grid-dots)"/>'
-    )
+        f'<rect x="0" y="0" width="{canvas_w}" height="{canvas_h}" fill="url(#grid-dots)"/>',
+    ]
 
-    # Layer swimlane bands
     for lyr, top, bot in layer_bands:
-        h = max(90, bot - top)
+        h = max(100, bot - top)
         parts.append(
             f'<rect x="32" y="{top:.1f}" width="{canvas_w - 64}" height="{h:.1f}" '
             f'rx="12" fill="{pal["zone_bg"]}" fill-opacity="0.55" stroke="{pal["zone_border"]}" stroke-width="1"/>'
@@ -492,8 +585,7 @@ def render_topology_svg(
             f'font-weight="700" letter-spacing="1.2">{layer_names[lyr]}</text>'
         )
 
-    # Title Banner
-    banner_w = min(980, canvas_w - 120)
+    banner_w = min(1040, canvas_w - 120)
     bx = (canvas_w - banner_w) / 2
     parts.append(
         f'<rect x="{bx:.1f}" y="22" width="{banner_w}" height="62" rx="10" '
@@ -503,17 +595,23 @@ def render_topology_svg(
         f'<text x="{canvas_w/2:.1f}" y="52" fill="{pal["header_fg"]}" font-size="22" '
         f'font-weight="700" text-anchor="middle">{_esc(title)}</text>'
     )
-    sub_line = subtitle or f"{len(norm_nodes)} Nodes  |  {len(valid_links)} Links  |  Generated {ts}"
+    poe_hdr = f"  |  {poe_link_count} PoE Links" if poe_link_count else ""
+    sub_line = subtitle or f"{len(norm_nodes)} Nodes  |  {len(valid_links)} Links{poe_hdr}  |  Generated {ts}"
     parts.append(
         f'<text x="{canvas_w/2:.1f}" y="72" fill="#BFDBFE" font-size="11.5" '
         f'font-weight="500" text-anchor="middle">{_esc(sub_line)}</text>'
     )
 
-    # Draw links behind nodes
+    # Links behind nodes
     for idx, lk in enumerate(valid_links):
         a, b = lk["a"], lk["b"]
         cat = lk["category"].lower()
-        if "wan" in cat or "isp" in cat or a["icon"] == "isp-modem" or b["icon"] == "isp-modem":
+        has_poe = bool(lk["poe_watts"])
+        if has_poe:
+            color = pal["link_poe"]
+            sw = 2.2
+            dash = ""
+        elif "wan" in cat or "isp" in cat or a["icon"] == "isp-modem" or b["icon"] == "isp-modem":
             color = pal["link_wan"]
             sw = 2.2
             dash = ' stroke-dasharray="6,4"'
@@ -521,7 +619,7 @@ def render_topology_svg(
             color = pal["link_core"]
             sw = 2.4
             dash = ""
-        elif a["icon"].startswith("aruba-ap") or b["icon"].startswith("aruba-ap"):
+        elif a["icon"] in ENDPOINT_ICONS or b["icon"] in ENDPOINT_ICONS:
             color = pal["link_ap"]
             sw = 1.6
             dash = ""
@@ -530,84 +628,153 @@ def render_topology_svg(
             sw = 1.8
             dash = ""
 
-        x1, y1 = a["x"], a["y"] + a["h"] * 0.45
-        x2, y2 = b["x"], b["y"] - b["h"] * 0.25
+        # Start slightly below switch info cards so lines never slice text
+        a_is_card = a["icon"] not in ENDPOINT_ICONS and bool(a["model"] or a["ios"] or a["sn"] or a["poe_summary"])
+        b_is_card = b["icon"] not in ENDPOINT_ICONS and bool(b["model"] or b["ios"] or b["sn"] or b["poe_summary"])
+        a_bot_off = a["h"] * 0.45 + (52 if a_is_card else 12)
+        b_bot_off = b["h"] * 0.45 + (52 if b_is_card else 12)
+
         if a["layer"] > b["layer"]:
-            x1, y1 = a["x"], a["y"] - a["h"] * 0.25
-            x2, y2 = b["x"], b["y"] + b["h"] * 0.45
+            x1, y1 = a["x"], a["y"] - a["h"] * 0.35
+            x2, y2 = b["x"], b["y"] + b_bot_off
         elif a["layer"] == b["layer"]:
-            y1, y2 = a["y"] + 8, b["y"] + 8
-            mid_y = y1 - 36 - (idx % 3) * 14
+            x1, y1 = a["x"], a["y"] + 8
+            x2, y2 = b["x"], b["y"] + 8
+            mid_y = y1 - 38 - (idx % 3) * 14
             path_d = f"M {x1:.1f},{y1:.1f} L {x1:.1f},{mid_y:.1f} L {x2:.1f},{mid_y:.1f} L {x2:.1f},{y2:.1f}"
             mid_x = (x1 + x2) / 2
             lbl_y = mid_y - 4
+        else:
+            x1, y1 = a["x"], a["y"] + a_bot_off
+            x2, y2 = b["x"], b["y"] - b["h"] * 0.35
+
         if a["layer"] != b["layer"]:
-            mid_y = y1 + (y2 - y1) * (0.42 + (idx % 5) * 0.04)
+            mid_y = y1 + (y2 - y1) * (0.44 + (idx % 4) * 0.05)
             path_d = f"M {x1:.1f},{y1:.1f} L {x1:.1f},{mid_y:.1f} L {x2:.1f},{mid_y:.1f} L {x2:.1f},{y2:.1f}"
             mid_x = (x1 + x2) / 2
-            lbl_y = mid_y - 5
+            lbl_y = mid_y - 4
 
         parts.append(
             f'<path d="{path_d}" fill="none" stroke="{color}" stroke-width="{sw}" '
             f'stroke-linejoin="round" stroke-linecap="round"{dash}/>'
         )
 
-        port_txt = ""
+        # Build link badge text (port + VLAN + PoE wattage)
+        badge_parts = []
         if lk["port_a"] and lk["port_b"]:
-            port_txt = f"{lk['port_a']} ↔ {lk['port_b']}"
+            badge_parts.append(f"{lk['port_a']}↔{lk['port_b']}")
         elif lk["port_a"] or lk["port_b"]:
-            port_txt = lk["port_a"] or lk["port_b"]
-        badge_txt = port_txt or lk["label"]
+            badge_parts.append(lk["port_a"] or lk["port_b"])
+        if lk["vlan"] and lk["vlan"] not in ("-", "trunk"):
+            badge_parts.append(f"V{lk['vlan']}")
+        if has_poe:
+            badge_parts.append(f"⚡{lk['poe_watts']}W")
+        badge_txt = " · ".join(badge_parts) if badge_parts else lk["label"]
+
         if badge_txt:
-            badge_w = max(44, min(220, len(badge_txt) * 5.7 + 12))
+            badge_w = max(46, min(230, len(badge_txt) * 5.6 + 12))
+            b_bg = pal["poe_bg"] if has_poe else pal["pill_bg"]
+            b_bd = pal["poe_border"] if has_poe else pal["pill_border"]
+            b_fg = pal["poe_fg"] if has_poe else pal["pill_fg"]
             parts.append(
                 f'<rect x="{mid_x - badge_w/2:.1f}" y="{lbl_y - 10:.1f}" width="{badge_w:.1f}" height="15" '
-                f'rx="4" fill="{pal["pill_bg"]}" stroke="{pal["pill_border"]}" stroke-width="0.9"/>'
+                f'rx="4" fill="{b_bg}" stroke="{b_bd}" stroke-width="1"/>'
             )
             parts.append(
-                f'<text x="{mid_x:.1f}" y="{lbl_y + 1:.1f}" fill="{pal["pill_fg"]}" '
-                f'font-size="8.8" font-weight="600" text-anchor="middle">{_esc(badge_txt[:34])}</text>'
+                f'<text x="{mid_x:.1f}" y="{lbl_y + 1:.1f}" fill="{b_fg}" '
+                f'font-size="8.6" font-weight="700" text-anchor="middle">{_esc(badge_txt[:36])}</text>'
             )
 
-    # Draw clickable nodes
+    # Nodes
     for n in norm_nodes:
         ix = n["x"] - n["w"] / 2
         iy = n["y"] - n["h"] / 2
         halo_r = max(n["w"], n["h"]) * 0.62
+        is_endpoint = n["icon"] in ENDPOINT_ICONS
+        has_card = (not is_endpoint) and bool(n["model"] or n["ios"] or n["sn"] or n["poe_summary"] or n["ports_summary"])
+
+        tip_lines = [f"{n['hostname']} ({n['ip'] or 'no IP'})"]
+        if n["model"]:
+            tip_lines.append(f"Model: {n['model']}")
+        if n["ios"]:
+            tip_lines.append(f"OS: {n['ios']}")
+        if n["sn"]:
+            tip_lines.append(f"S/N: {n['sn']}")
+        if n["poe_summary"]:
+            tip_lines.append(n["poe_summary"])
+        if n["vendor"]:
+            tip_lines.append(f"Vendor: {n['vendor']}")
+        if n["mac"]:
+            tip_lines.append(f"MAC: {n['mac']}")
+
         parts.append(
             f'<g class="topo-node" data-id="{_esc(n["id"])}" data-ip="{_esc(n["ip"])}" '
             f'data-hostname="{_esc(n["hostname"])}" data-role="{_esc(n["role"])}">'
         )
-        parts.append(f'  <title>{_esc(n["hostname"])} ({_esc(n["ip"] or "no IP")}) — Click to inspect</title>')
+        parts.append(f'  <title>{_esc(" | ".join(tip_lines))} — Click to inspect</title>')
         parts.append(
             f'  <ellipse class="node-halo" cx="{n["x"]:.1f}" cy="{n["y"]:.1f}" '
             f'rx="{halo_r:.1f}" ry="{n["h"]*0.68:.1f}" fill="none" stroke="{pal["link_core"]}" '
             f'stroke-width="2" stroke-opacity="0"/>'
         )
         parts.append(f'  <use href="#{n["icon"]}" x="{ix:.1f}" y="{iy:.1f}"/>')
-        ty = iy + n["h"] + 14
-        hn_disp = n["hostname"][:28]
-        parts.append(
-            f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["label_fg"]}" font-size="11.5" '
-            f'font-weight="700" text-anchor="middle">{_esc(hn_disp)}</text>'
-        )
-        if n["ip"]:
+
+        if has_card:
+            lines_card: list[tuple[str, str, str, str]] = []
+            lines_card.append((n["hostname"][:28], pal["label_fg"], "11", "700"))
+            if n["ip"]:
+                lines_card.append((n["ip"], pal["meta_fg"], "9.8", "600"))
+            hw_line = " | ".join(x for x in (n["model"][:20], n["ios"][:16]) if x)
+            if hw_line:
+                lines_card.append((hw_line, pal["muted_fg"], "8.8", "500"))
+            if n["sn"]:
+                lines_card.append((f"S/N: {n['sn'][:22]}", pal["muted_fg"], "8.5", "400"))
+            stat_line = " · ".join(x for x in (n["ports_summary"], n["poe_summary"]) if x)
+            if stat_line:
+                stat_col = pal["poe_fg"] if "W" in stat_line else pal["meta_fg"]
+                lines_card.append((stat_line[:36], stat_col, "8.6", "700"))
+
+            card_w = max(168, min(250, max(len(t) for t, *_ in lines_card) * 5.6 + 20))
+            card_h = 10 + len(lines_card) * 12.5
+            cx = n["x"] - card_w / 2
+            cy = iy + n["h"] + 4
             parts.append(
-                f'  <text x="{n["x"]:.1f}" y="{ty + 14:.1f}" fill="{pal["meta_fg"]}" font-size="10.2" '
-                f'font-weight="600" text-anchor="middle">{_esc(n["ip"])}</text>'
+                f'  <rect x="{cx:.1f}" y="{cy:.1f}" width="{card_w:.1f}" height="{card_h:.1f}" '
+                f'rx="6" fill="{pal["card_bg"]}" stroke="{pal["card_border"]}" stroke-width="1"/>'
             )
-            ty += 14
-        if n["model"]:
+            ty = cy + 13
+            for txt_l, col_l, fs_l, fw_l in lines_card:
+                parts.append(
+                    f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{col_l}" font-size="{fs_l}" '
+                    f'font-weight="{fw_l}" text-anchor="middle">{_esc(txt_l)}</text>'
+                )
+                ty += 12.5
+        else:
+            ty = iy + n["h"] + 13
             parts.append(
-                f'  <text x="{n["x"]:.1f}" y="{ty + 13:.1f}" fill="{pal["muted_fg"]}" font-size="9.5" '
-                f'text-anchor="middle">{_esc(n["model"][:30])}</text>'
+                f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["label_fg"]}" font-size="10.2" '
+                f'font-weight="700" text-anchor="middle">{_esc(n["hostname"][:26])}</text>'
             )
+            ty += 12.5
+            sub_id = n["ip"] or n["mac"]
+            if sub_id:
+                parts.append(
+                    f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["meta_fg"]}" font-size="9" '
+                    f'font-weight="600" text-anchor="middle">{_esc(sub_id[:24])}</text>'
+                )
+                ty += 11.5
+            sub_desc = n["vendor"] or n["model"]
+            if sub_desc:
+                parts.append(
+                    f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["muted_fg"]}" font-size="8.4" '
+                    f'text-anchor="middle">{_esc(sub_desc[:26])}</text>'
+                )
         parts.append("</g>")
 
-    # Legend bar at bottom
-    ly = canvas_h - 82
+    # Legend bar
+    ly = canvas_h - 84
     parts.append(
-        f'<rect x="32" y="{ly}" width="{canvas_w - 64}" height="58" rx="10" '
+        f'<rect x="32" y="{ly}" width="{canvas_w - 64}" height="60" rx="10" '
         f'fill="{pal["legend_bg"]}" stroke="{pal["legend_border"]}" stroke-width="1.2"/>'
     )
     parts.append(
@@ -615,24 +782,25 @@ def render_topology_svg(
     )
     legend_items = [
         (120, pal["link_wan"], "WAN / ISP Link", True),
-        (270, pal["link_core"], "Core Uplink / Trunk", False),
-        (440, pal["link_access"], "Switch Interlink", False),
-        (600, pal["link_ap"], "Access Point / PoE", False),
+        (260, pal["link_core"], "Core Uplink / Trunk", False),
+        (430, pal["link_access"], "Switch Interlink", False),
+        (580, pal["link_ap"], "Endpoint / AP Link", False),
+        (745, pal["link_poe"], "⚡ PoE Powered Port", False),
     ]
     for lx, col, lbl, dashed in legend_items:
         d_attr = ' stroke-dasharray="5,3"' if dashed else ""
         parts.append(
-            f'<line x1="{lx}" y1="{ly+18}" x2="{lx+30}" y2="{ly+18}" stroke="{col}" stroke-width="2.5"{d_attr}/>'
+            f'<line x1="{lx}" y1="{ly+18}" x2="{lx+28}" y2="{ly+18}" stroke="{col}" stroke-width="2.6"{d_attr}/>'
         )
         parts.append(
-            f'<text x="{lx+38}" y="{ly+22}" fill="{pal["label_fg"]}" font-size="10.5">{lbl}</text>'
+            f'<text x="{lx+35}" y="{ly+22}" fill="{pal["label_fg"]}" font-size="10.2">{lbl}</text>'
         )
     parts.append(
-        f'<text x="52" y="{ly + 43}" fill="{pal["muted_fg"]}" font-size="9.8">'
-        f'Tip: Click any device node in NetOps Studio to open Live Switch Inspection. Generated {ts}.</text>'
+        f'<text x="52" y="{ly + 44}" fill="{pal["muted_fg"]}" font-size="9.6">'
+        f'Auto-classified via CDP/LLDP/MNDP + MAC OUI Vendor + PoE telemetry. Click any node in NetOps Studio to inspect live.</text>'
     )
     parts.append(
-        f'<text x="{canvas_w - 52}" y="{ly + 43}" fill="{pal["muted_fg"]}" font-size="9.8" text-anchor="end">'
+        f'<text x="{canvas_w - 52}" y="{ly + 44}" fill="{pal["muted_fg"]}" font-size="9.6" text-anchor="end">'
         f'NetOps Studio Topology Engine</text>'
     )
     parts.append("</svg>")

@@ -74,26 +74,62 @@ SUPPORTED_DEVICE_TYPES = tuple(item["driver"] for item in VENDOR_CATALOG)
 
 # Compact offline fallback map of common network/endpoint vendor OUIs (24-bit prefixes)
 BUILTIN_OUI_FALLBACK: dict[str, str] = {
+    # Cisco
     "00000C": "Cisco Systems, Inc",
     "001B54": "Cisco Systems, Inc",
     "2C73A0": "Cisco Systems, Inc",
     "F4CF8D": "Cisco Systems, Inc",
+    "00070E": "Cisco Systems, Inc",
+    "001AA1": "Cisco Systems, Inc",
+    "58BF25": "Cisco Systems, Inc",
+    "70105C": "Cisco Systems, Inc",
+    "885A92": "Cisco Systems, Inc",
+    # Aruba / HPE / Silver Peak / Ruckus
     "001BBC": "Silver Peak / HPE Aruba EdgeConnect",
     "FC7FF1": "Aruba, a Hewlett Packard Enterprise Company",
     "30F65D": "Hewlett Packard Enterprise",
     "001A1E": "Aruba, a Hewlett Packard Enterprise Company",
     "24DE9A": "Aruba, a Hewlett Packard Enterprise Company",
+    "D8C7C8": "Aruba, a Hewlett Packard Enterprise Company",
+    "9C1C12": "Aruba, a Hewlett Packard Enterprise Company",
+    "B45D50": "Aruba, a Hewlett Packard Enterprise Company",
+    "3CA82A": "Hewlett Packard Enterprise",
+    "50EB1A": "Brocade / Ruckus",
+    "C4108A": "Ruckus Wireless",
+    "74911A": "Ruckus Wireless",
+    # CCTV / IP Cameras
     "04EECD": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
     "C42F90": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
     "4419B6": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
     "B4A382": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
+    "4C11BF": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
+    "54C415": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
+    "BCAD28": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
+    "2857BE": "Hangzhou Hikvision Digital Technology Co.,Ltd.",
     "E0508B": "Zhejiang Dahua Technology Co., Ltd.",
+    "3CEF8C": "Zhejiang Dahua Technology Co., Ltd.",
+    "9002A9": "Zhejiang Dahua Technology Co., Ltd.",
     "00408C": "Axis Communications AB",
+    "ACCC8E": "Axis Communications AB",
+    "B8A44F": "Axis Communications AB",
+    "C47905": "Zhejiang Uniview Technologies",
+    "000918": "Hanwha Techwin (Samsung Camera)",
+    "E43022": "Hanwha Vision Co., Ltd.",
+    # MikroTik / Ubiquiti / TP-Link / D-Link
     "D4CA6D": "Routerboard.com (MikroTik)",
     "48A98A": "Routerboard.com (MikroTik)",
     "64D154": "Routerboard.com (MikroTik)",
     "B869F4": "Routerboard.com (MikroTik)",
     "CC2DE0": "Routerboard.com (MikroTik)",
+    "F09FC2": "Ubiquiti Inc",
+    "788A20": "Ubiquiti Inc",
+    "245A4C": "Ubiquiti Inc",
+    "E063DA": "Ubiquiti Inc",
+    "802AA8": "Ubiquiti Inc",
+    "0019E0": "TP-LINK TECHNOLOGIES",
+    "50C7BF": "TP-LINK TECHNOLOGIES",
+    "001CF0": "D-Link Corporation",
+    # Security / Core Vendors
     "00090F": "Fortinet, Inc.",
     "704CA5": "Fortinet, Inc.",
     "906CAC": "Fortinet, Inc.",
@@ -107,36 +143,64 @@ BUILTIN_OUI_FALLBACK: dict[str, str] = {
     "28993A": "Arista Networks",
     "001AD9": "Ruijie Networks Co.,LTD",
     "58696C": "Ruijie Networks Co.,LTD",
-    "F09FC2": "Ubiquiti Inc",
-    "788A20": "Ubiquiti Inc",
-    "245A4C": "Ubiquiti Inc",
     "000496": "Extreme Networks",
-    "001132": "Synology Incorporated",
-    "00089B": "QNAP Systems, Inc.",
-    "001CF0": "D-Link Corporation",
+    # IP Phones / VoIP
+    "001565": "Yealink (Xiamen) Network Technology",
+    "805EC0": "Yealink (Xiamen) Network Technology",
+    "249AD8": "Yealink (Xiamen) Network Technology",
+    "0004F2": "Polycom, Inc.",
+    "64167F": "Polycom, Inc.",
+    "000B82": "Grandstream Networks, Inc.",
+    "C074AD": "Grandstream Networks, Inc.",
+    "00040D": "Avaya Inc.",
+    # Printers / Scanners
+    "0026AB": "Seiko Epson Corporation",
+    "64EB8C": "Seiko Epson Corporation",
+    "001E8F": "Canon Inc.",
+    "180C77": "Canon Inc.",
+    "001BA9": "Brother Industries, Ltd.",
+    "30055C": "Brother Industries, Ltd.",
+    "00074D": "Zebra Technologies",
+    "00A0F8": "Zebra Technologies",
+    "002673": "Ricoh Company, Ltd.",
+    "0017C8": "Kyocera Display / Document Solutions",
+    # Servers / NAS / Virtualization
     "005056": "VMware, Inc.",
     "000C29": "VMware, Inc.",
+    "001132": "Synology Incorporated",
+    "00089B": "QNAP Systems, Inc.",
+    "002590": "Super Micro Computer, Inc.",
+    "0CC47A": "Super Micro Computer, Inc.",
+    # PCs / Laptops / NICs / Motherboards
     "D4BED9": "Dell Inc.",
     "B8AC6F": "Dell Inc.",
     "001EC9": "Dell Inc.",
+    "A44CC8": "Dell Inc.",
+    "F8BC12": "Dell Inc.",
     "3C970E": "LCFC / Lenovo",
     "54E1AD": "LCFC / Lenovo",
+    "C85B76": "LCFC / Lenovo",
+    "98FA9B": "LCFC / Lenovo",
     "AC220B": "ASUSTek COMPUTER INC.",
-    "50E549": "GIGA-BYTE TECHNOLOGY",
-    "00E04C": "Realtek Semiconductor Corp.",
     "3C7C3F": "ASUSTek COMPUTER INC.",
+    "50E549": "GIGA-BYTE TECHNOLOGY",
+    "B42E99": "GIGA-BYTE TECHNOLOGY",
+    "D8BBC1": "Micro-Star INTL (MSI)",
+    "00E04C": "Realtek Semiconductor Corp.",
     "E86A64": "Intel Corporate",
-    "A44CC8": "Dell Inc.",
+    "001B21": "Intel Corporate",
+    "A4BB6D": "Intel Corporate",
+    "3417EB": "Dell Inc.",
     "DC4A3E": "HP Inc.",
-    "3CA82A": "Hewlett Packard Enterprise",
-    "F8BC12": "Dell Inc.",
-    "50EB1A": "Brocade / Ruckus",
-    "0019E0": "TP-LINK TECHNOLOGIES",
-    "50C7BF": "TP-LINK TECHNOLOGIES",
+    "1062E5": "HP Inc.",
+    "48BA4E": "Hewlett Packard",
+    "002655": "Hewlett Packard",
+    "70188B": "Acer Inc.",
     "641666": "Nest Labs",
     "3C5AB4": "Google, Inc.",
     "F01898": "Apple, Inc.",
     "A483E7": "Apple, Inc.",
+    "DC2B2A": "Apple, Inc.",
 }
 
 _LOCK = threading.RLock()
@@ -804,6 +868,39 @@ def delete_device(ip_or_id: str) -> dict[str, Any]:
         ]
         _save_ws(ws)
         return get_workspace_snapshot()
+
+
+def enrich_device_metadata(
+    ip: str,
+    model: str = "",
+    ios: str = "",
+    sn: str = "",
+    hostname: str = "",
+) -> None:
+    """Persist discovered hardware metadata into workspace.json for empty fields."""
+    target = (ip or "").strip()
+    if not target:
+        return
+    with _LOCK:
+        ws = _load_ws()
+        dev = next((d for d in ws["devices"] if d.get("ip") == target), None)
+        if not dev:
+            return
+        changed = False
+        if model and not dev.get("model"):
+            dev["model"] = model.strip()
+            changed = True
+        if ios and not dev.get("ios"):
+            dev["ios"] = ios.strip()
+            changed = True
+        if sn and not dev.get("sn"):
+            dev["sn"] = sn.strip()
+            changed = True
+        if hostname and (not dev.get("hostname") or dev.get("hostname") == target):
+            dev["hostname"] = hostname.strip()
+            changed = True
+        if changed:
+            _save_ws(ws)
 
 
 # ---------------------------------------------------------------------------

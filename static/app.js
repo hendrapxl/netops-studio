@@ -175,6 +175,7 @@ function renderWorkspace(ws) {
   preserve("#vlan-filter-site", siteOptionsHtml(false) || '<option value="DEFAULT">DEFAULT</option>');
 
   renderInspectDeviceOptions();
+  renderTopoDeviceOptions();
   renderCredentialsTable();
   renderSitesTable();
   renderDevicesTable();
@@ -194,6 +195,25 @@ function renderInspectDeviceOptions() {
       .map(
         (d) =>
           `<option value="${esc(d.ip)}">${esc(d.hostname)} — ${esc(d.ip)} [${esc(d.site_code)} · ${esc(d.device_type || "cisco_ios")}]${
+            d.ssh_supported === false ? " (non-SSH)" : ""
+          }</option>`
+      )
+      .join("");
+  if (prev && devs.some((d) => d.ip === prev)) el.value = prev;
+}
+
+function renderTopoDeviceOptions() {
+  const el = $("#topo-device");
+  if (!el) return;
+  const sc = $("#topo-site").value;
+  const devs = state.ws.devices.filter((d) => !sc || d.site_code === sc);
+  const prev = el.value;
+  el.innerHTML =
+    '<option value="">All Devices in Site</option>' +
+    devs
+      .map(
+        (d) =>
+          `<option value="${esc(d.ip)}">${esc(d.hostname)} — ${esc(d.ip)}${
             d.ssh_supported === false ? " (non-SSH)" : ""
           }</option>`
       )
@@ -475,21 +495,30 @@ async function runInspectSwitch() {
       body: JSON.stringify({ ip, ...getAuthPayload() }),
     });
     const rows = data.ports || [];
+    const di = data.device_info || {};
+    const pb = di.poe_budget || {};
+    const poeBudgetStr = pb.available_w > 0 ? `${pb.used_w.toFixed(1)}W / ${pb.available_w.toFixed(0)}W` : `${data.summary.poe_total_watts}W`;
     $("#inspect-output").innerHTML = `
       <div class="card">
         <div class="card-head">
           <h3>${esc(data.hostname)} <span class="mono muted">${esc(data.ip)} · ${esc(data.device_type)}</span></h3>
           <span class="muted">${esc(data.clock)} · ${data.elapsed_sec}s</span>
         </div>
+        <div class="summary-grid" style="margin-bottom:10px">
+          <div class="kpi"><div class="lbl">Model / Type</div><div class="val" style="font-size:13.5px">${esc(di.model || "-")}</div></div>
+          <div class="kpi"><div class="lbl">OS / Firmware</div><div class="val" style="font-size:13.5px">${esc(di.os || "-")}</div></div>
+          <div class="kpi"><div class="lbl">Serial Number</div><div class="val mono" style="font-size:13px">${esc(di.sn || "-")}</div></div>
+          <div class="kpi"><div class="lbl">Uptime</div><div class="val" style="font-size:12px">${esc(di.uptime || "-")}</div></div>
+        </div>
         <div class="summary-grid">
           <div class="kpi"><div class="lbl">Total Ports</div><div class="val">${data.summary.total_ports}</div></div>
           <div class="kpi"><div class="lbl">Connected</div><div class="val" style="color:#4ade80">${data.summary.connected_ports}</div></div>
-          <div class="kpi"><div class="lbl">PoE Active</div><div class="val" style="color:#38bdf8">${data.summary.poe_active_ports}</div></div>
-          <div class="kpi"><div class="lbl">PoE Draw</div><div class="val">${data.summary.poe_total_watts}W</div></div>
+          <div class="kpi"><div class="lbl">PoE Active Ports</div><div class="val" style="color:#f59e0b">${data.summary.poe_active_ports}</div></div>
+          <div class="kpi"><div class="lbl">PoE Budget Used</div><div class="val" style="font-size:15px;color:#fcd34d">⚡ ${esc(poeBudgetStr)}</div></div>
         </div>
         ${rows.length ? `<div class="table-wrap">
           <table>
-            <thead><tr><th>Port</th><th>Name</th><th>Status</th><th>VLAN</th><th>Duplex/Speed</th><th>PoE</th><th>Neighbor / MAC (OUI)</th><th></th></tr></thead>
+            <thead><tr><th>Port</th><th>Name</th><th>Status</th><th>VLAN</th><th>Duplex/Speed</th><th>Type</th><th>PoE</th><th>Neighbor / MAC (OUI)</th><th></th></tr></thead>
             <tbody>
               ${rows
                 .map(
@@ -499,7 +528,8 @@ async function runInspectSwitch() {
                     <td><span class="tag ${r.status === "connected" ? "tag-ok" : "tag-warn"}">${esc(r.status)}</span></td>
                     <td class="mono">${esc(r.vlan)}</td>
                     <td class="mono">${esc(r.duplex)}/${esc(r.speed)}</td>
-                    <td class="mono">${r.poe && r.poe.oper === "on" ? esc(r.poe.watts + "W") : "-"}</td>
+                    <td>${r.device_type_tag ? `<span class="tag tag-info">${esc(r.device_type_tag)}</span>` : "-"}</td>
+                    <td class="mono">${r.poe && r.poe.oper === "on" ? `<span class="tag tag-warn">⚡${esc(r.poe.watts)}W</span>` : "-"}</td>
                     <td>${esc(r.neighbor_summary)}</td>
                     <td><button class="btn btn-ghost btn-xs" onclick="quickPortCheck('${esc(data.ip)}','${esc(r.port)}')">Detail</button></td>
                   </tr>`
@@ -730,15 +760,27 @@ async function loadIconLibrary() {
 async function generateTopology() {
   const mode = $("#topo-mode").value;
   const site_code = $("#topo-site").value;
+  const deviceIp = $("#topo-device") ? $("#topo-device").value : "";
   const title = $("#topo-title").value.trim();
   const theme = $("#topo-theme").value;
   const include_aps = $("#topo-include-aps").checked;
+  const include_endpoints = $("#topo-include-endpoints") ? $("#topo-include-endpoints").checked : true;
   const save = $("#topo-save-gallery").checked;
-  $("#topo-stage").innerHTML = '<div class="empty-state" style="padding:120px 60px">Generating isometric topology...</div>';
+  $("#topo-stage").innerHTML = '<div class="empty-state" style="padding:120px 60px">Discovering devices, APs, CCTV, PCs, PoE &amp; generating isometric topology...</div>';
   try {
     const res = await api("/api/topologies/generate", {
       method: "POST",
-      body: JSON.stringify({ mode, site_code, title, theme, include_aps, save, ...getAuthPayload() }),
+      body: JSON.stringify({
+        mode,
+        site_code,
+        ...(deviceIp ? { ips: [deviceIp] } : {}),
+        title,
+        theme,
+        include_aps,
+        include_endpoints,
+        save,
+        ...getAuthPayload(),
+      }),
     });
     displayTopoSvg(res.svg, res.title, res.saved ? res.saved.id : "");
     toast(`Generated ${res.node_count} nodes, ${res.link_count} links.`);
@@ -879,6 +921,7 @@ function bindEvents() {
   $("#btn-check-changes").addEventListener("click", runCheckChanges);
 
   // Topology Studio
+  $("#topo-site").addEventListener("change", renderTopoDeviceOptions);
   $("#btn-topo-generate").addEventListener("click", generateTopology);
   $("#btn-topo-dl-svg").addEventListener("click", exportCurrentSvg);
   $("#btn-topo-dl-png").addEventListener("click", exportCurrentPng);

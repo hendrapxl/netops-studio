@@ -191,16 +191,19 @@
         <div class="card">
           <div class="card-head">
             <h2>Interactive Topology Studio</h2>
-            <span class="muted">15 ikon 3D isometric · Scroll zoom, drag pan · Klik node untuk inspeksi live</span>
+            <span class="muted">20 ikon 3D isometric · Deteksi Switch, AP, CCTV, PC, Phone, Printer &amp; PoE otomatis</span>
           </div>
-          <div class="grid-3">
+          <div class="grid-4">
             <label>Site Scope
               <select id="topo-site"></select>
             </label>
+            <label>Switch / Device Scope
+              <select id="topo-device"><option value="">All Devices in Site</option></select>
+            </label>
             <label>Source Mode
               <select id="topo-mode">
+                <option value="live">Live CDP/LLDP + MAC/OUI/PoE Discovery (SSH)</option>
                 <option value="saved">Saved Workspace Links (Cepat)</option>
-                <option value="live">Live CDP/LLDP/MNDP Discovery (SSH)</option>
               </select>
             </label>
             <label>Theme
@@ -213,19 +216,21 @@
 
           <div class="btn-row">
             <button class="btn btn-primary" id="btn-topo-generate">Generate Topology</button>
+            <label class="chk"><input type="checkbox" id="topo-include-aps" checked /> Include APs</label>
+            <label class="chk"><input type="checkbox" id="topo-include-endpoints" checked /> Include Endpoints (CCTV, PC, Phone, Printer)</label>
+            <div class="spacer"></div>
             <label class="btn btn-ghost btn-sm file-btn">Upload Diagram (.svg/.png/.jpg)
               <input type="file" id="topo-upload-input" accept=".svg,.png,.jpg,.jpeg,.webp" hidden />
             </label>
           </div>
 
           <details class="adv-panel">
-            <summary>Opsi Lanjutan / Advanced Options (Judul Kustom, AP, Simpan Galeri)</summary>
+            <summary>Opsi Lanjutan / Advanced Options (Judul Kustom, Simpan Galeri)</summary>
             <div class="adv-body">
-              <div class="grid-3">
+              <div class="grid-2">
                 <label>Diagram Title (opsional)
                   <input id="topo-title" placeholder="Auto-generated if blank" />
                 </label>
-                <label class="chk" style="margin-top:18px"><input type="checkbox" id="topo-include-aps" /> Include Access Points</label>
                 <label class="chk" style="margin-top:18px"><input type="checkbox" id="topo-save-gallery" checked /> Save to Gallery</label>
               </div>
             </div>
@@ -264,7 +269,7 @@
 
         <div class="card">
           <div class="card-head">
-            <h3>Built-in Isometric Icon Asset Library (15 Icons)</h3>
+            <h3>Built-in Isometric Icon Asset Library (20 Icons)</h3>
             <span class="muted">Tertanam standalone di setiap file SVG yang di-export</span>
           </div>
           <div class="icon-strip" id="topo-icon-strip"></div>

@@ -7,10 +7,12 @@ Manage multi-site inventories across **30 network vendor drivers**, named SSH cr
 ## Features
 
 - **Quick Start Dashboard:** Simple 3-step onboarding inside the UI (ID + EN), live workspace stats, export format overview, and vendor wall.
-- **Switch & Device Check (Strict Read-Only):** Live interface status, PoE wattage, CDP/LLDP/MNDP neighbors, MAC table with OUI vendor lookup, and running-config vs startup-config vs baseline unified diffs.
-- **Topology Studio (15 Isometric Icons):**
-  - Generate standalone 3D isometric SVG network diagrams from saved workspace links **or** live CDP/LLDP/MNDP discovery.
-  - Built-in 15-icon asset library: `cloud-wan`, `isp-modem`, `router-box`, `sdwan-box`, `firewall-box`, `vpn-gw`, `loadbalancer-box`, `wlc-box`, `sw-core`, `sw-l2`, `sw-instanton`, `sw-cctv`, `server-box`, `aruba-ap`, `aruba-ap-off`.
+- **Switch & Device Check (Strict Read-Only):** Hardware metadata banner (**Model/Type, OS/Firmware Version, Serial Number, Uptime, PoE Budget**), live interface status, per-port device classification (`AP`, `CCTV`, `PC`, `Phone`, `Printer`, `Server`, `Switch`), PoE wattage badges, CDP/LLDP/MNDP neighbors, MAC table with OUI vendor lookup, and running-config vs startup-config vs baseline unified diffs.
+- **Topology Studio (20 Isometric Icons):**
+  - Generate standalone 3D isometric SVG network diagrams per **site** or per **single switch** from saved workspace links **or** live CDP/LLDP/MNDP + MAC/OUI + PoE discovery.
+  - Automatic endpoint detection & classification: **Access Points, CCTV/IP Cameras, PCs/Workstations, IP Phones, Printers, Servers, and neighbor switches** (using built-in + cached IEEE OUI vendor prefixes).
+  - Switch info cards (Model, OS Version, Serial Number, Ports Up/Total, PoE Draw/Budget) and amber PoE wattage badges on powered port links.
+  - Built-in 20-icon asset library: `cloud-wan`, `isp-modem`, `router-box`, `sdwan-box`, `firewall-box`, `vpn-gw`, `loadbalancer-box`, `wlc-box`, `sw-core`, `sw-l2`, `sw-instanton`, `sw-cctv`, `server-box`, `aruba-ap`, `aruba-ap-off`, `cctv-cam`, `pc-workstation`, `ip-phone`, `printer-box`, `endpoint-generic`.
   - Scroll-zoom, click-drag pan, Light/Dark themes, click-node-to-inspect jump, SVG download, and client-side PNG export.
   - Upload and browse existing `.svg`, `.png`, `.jpg`, and `.webp` diagrams.
 - **Dynamic Devices, Batch Import & Credentials:**
