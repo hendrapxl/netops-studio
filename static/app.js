@@ -787,6 +787,7 @@ async function generateTopology() {
   const deviceIp = $("#topo-device") ? $("#topo-device").value : "";
   const title = $("#topo-title").value.trim();
   const theme = $("#topo-theme").value;
+  const layout = $("#topo-layout") ? $("#topo-layout").value : "blueprint";
   const include_aps = $("#topo-include-aps").checked;
   const include_endpoints = $("#topo-include-endpoints") ? $("#topo-include-endpoints").checked : true;
   const save = $("#topo-save-gallery").checked;
@@ -800,6 +801,7 @@ async function generateTopology() {
         ...(deviceIp ? { ips: [deviceIp] } : {}),
         title,
         theme,
+        layout,
         include_aps,
         include_endpoints,
         save,
@@ -900,6 +902,7 @@ async function exportCurrentPdf() {
 async function exportAllSitesTopoPdf() {
   const mode = $("#topo-mode").value;
   const theme = $("#topo-theme").value;
+  const layout = $("#topo-layout") ? $("#topo-layout").value : "blueprint";
   const include_aps = $("#topo-include-aps").checked;
   const include_endpoints = $("#topo-include-endpoints") ? $("#topo-include-endpoints").checked : true;
   const btn = $("#btn-topo-all-pdf");
@@ -913,6 +916,7 @@ async function exportAllSitesTopoPdf() {
         all_sites: true,
         mode,
         theme,
+        layout,
         include_aps,
         include_endpoints,
         ...getAuthPayload(),

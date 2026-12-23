@@ -1402,6 +1402,7 @@ def discover_topology(
     title: str = "",
     theme: str = "light",
     mode: str = "saved",
+    layout: str = "blueprint",
     include_aps: bool = True,
     include_endpoints: bool = True,
     save: bool = False,
@@ -1620,6 +1621,7 @@ def discover_topology(
         nodes=nodes,
         links=links,
         theme=theme,
+        layout=layout,
     )
     saved_meta = None
     if save:

@@ -458,6 +458,7 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                     title=body.get("title") or "",
                     theme=body.get("theme") or "light",
                     mode=body.get("mode") or "saved",
+                    layout=body.get("layout") or "blueprint",
                     include_aps=bool(body.get("include_aps", True)),
                     include_endpoints=bool(body.get("include_endpoints", True)),
                     save=bool(body.get("save")),
@@ -473,6 +474,7 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                     ws = get_workspace_snapshot()
                     mode = body.get("mode") or "saved"
                     theme = body.get("theme") or "light"
+                    layout = body.get("layout") or "blueprint"
                     include_aps = bool(body.get("include_aps", True))
                     include_endpoints = bool(body.get("include_endpoints", True))
                     creds = body.get("creds")
@@ -491,6 +493,7 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                                 site_code=sc_i,
                                 title=f"{sn_i} ({sc_i})",
                                 mode=mode,
+                                layout=layout,
                                 theme=theme,
                                 include_aps=include_aps,
                                 include_endpoints=include_endpoints,
@@ -508,6 +511,7 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                     else:
                         res = discover_topology(
                             mode=mode,
+                            layout=layout,
                             theme=theme,
                             include_aps=include_aps,
                             include_endpoints=include_endpoints,
@@ -557,6 +561,7 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                     site_code=body.get("site_code") or "",
                     ips=body.get("ips"),
                     mode=body.get("mode") or "live",
+                    layout=body.get("layout") or "blueprint",
                     organization=body.get("organization") or "",
                     project_title=body.get("project_title") or "",
                     author=body.get("author") or "",
@@ -573,6 +578,7 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                     site_code=body.get("site_code") or "",
                     ips=body.get("ips"),
                     mode=body.get("mode") or "live",
+                    layout=body.get("layout") or "blueprint",
                     organization=body.get("organization") or "",
                     project_title=body.get("project_title") or "",
                     author=body.get("author") or "",

@@ -1,5 +1,5 @@
 {
-  "version": "2.2.0",
+  "version": "2.3.0",
   "released_at": "2026-12-23",
-  "notes": "Clean non-overlapping 3D isometric topology routing, Landscape A3 topology PDF book, and in-app auto-update"
+  "notes": "Enterprise Blueprint (Visio-style) automatic topology layout with Core frame, upward/downward fans, rotated port labels, and numbered legend"
 }

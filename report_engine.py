@@ -96,6 +96,7 @@ def _collect_report_data(
     site_code: str = "",
     ips: list[str] | None = None,
     mode: str = "live",
+    layout: str = "blueprint",
     include_aps: bool = True,
     include_endpoints: bool = True,
     creds: dict[str, Any] | None = None,
@@ -465,6 +466,7 @@ def _collect_report_data(
         nodes=topo_nodes_list,
         links=topo_links,
         theme="light",
+        layout=layout,
     )
     findings = _generate_findings(devices_out)
     return {
@@ -1243,6 +1245,7 @@ def generate_report(
     site_code: str = "",
     ips: list[str] | None = None,
     mode: str = "live",
+    layout: str = "blueprint",
     organization: str = "",
     project_title: str = "",
     author: str = "",
@@ -1263,6 +1266,7 @@ def generate_report(
         site_code=site_code,
         ips=ips,
         mode=mode,
+        layout=layout,
         include_aps=include_aps,
         include_endpoints=include_endpoints,
         creds=creds,
@@ -1351,6 +1355,7 @@ def generate_topology_pdf_report(
     site_code: str = "",
     ips: list[str] | None = None,
     mode: str = "live",
+    layout: str = "blueprint",
     organization: str = "",
     project_title: str = "",
     author: str = "",
@@ -1392,6 +1397,7 @@ def generate_topology_pdf_report(
                         site_code=s_code,
                         title=f"{s_name} ({s_code})",
                         mode=mode,
+                        layout=layout,
                         theme=theme,
                         include_aps=include_aps,
                         include_endpoints=include_endpoints,
@@ -1415,6 +1421,7 @@ def generate_topology_pdf_report(
         else:
             res = discover_topology(
                 mode=mode,
+                layout=layout,
                 theme=theme,
                 include_aps=include_aps,
                 include_endpoints=include_endpoints,
@@ -1441,6 +1448,7 @@ def generate_topology_pdf_report(
             ips=selected_ips or None,
             site_code=sc,
             mode=mode,
+            layout=layout,
             theme=theme,
             include_aps=include_aps,
             include_endpoints=include_endpoints,

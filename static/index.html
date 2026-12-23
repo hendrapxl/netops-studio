@@ -232,9 +232,15 @@
           </div>
 
           <details class="adv-panel">
-            <summary>Opsi Lanjutan / Advanced Options (Judul Kustom, Simpan Galeri)</summary>
+            <summary>Opsi Lanjutan / Advanced Options (Layout Style, Judul Kustom, Simpan Galeri)</summary>
             <div class="adv-body">
-              <div class="grid-2">
+              <div class="grid-3">
+                <label>Layout Style
+                  <select id="topo-layout">
+                    <option value="blueprint">Enterprise Blueprint (Visio Style)</option>
+                    <option value="layered">5-Layer NOC Stack</option>
+                  </select>
+                </label>
                 <label>Diagram Title (opsional)
                   <input id="topo-title" placeholder="Auto-generated if blank" />
                 </label>
