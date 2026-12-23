@@ -13,6 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from report_engine import (
+    delete_report,
+    generate_report,
+    get_report_file,
+    list_reports,
+)
 from ssh_ops import (
     backup_switches,
     check_changes,
@@ -194,6 +200,17 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                 if download:
                     headers["Content-Disposition"] = f'attachment; filename="{fname}"'
                 return self._send_bytes(fpath.read_bytes(), status=200, content_type=ctype, extra_headers=headers)
+            if path == "/api/reports":
+                return self._send_json({"reports": list_reports()})
+            if path == "/api/reports/download":
+                rid = (qs.get("id", [""])[0]).strip()
+                fmt = (qs.get("fmt", ["xlsx"])[0]).strip().lower()
+                preview = qs.get("preview", ["0"])[0] == "1"
+                fpath, ctype, fname = get_report_file(rid, fmt)
+                headers = {}
+                if not preview and fmt in ("xlsx", "pdf"):
+                    headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+                return self._send_bytes(fpath.read_bytes(), status=200, content_type=ctype, extra_headers=headers)
 
             return self._send_json({"error": "Endpoint not found"}, status=404)
         except FileNotFoundError as e:
@@ -261,6 +278,22 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                     include_aps=bool(body.get("include_aps", True)),
                     include_endpoints=bool(body.get("include_endpoints", True)),
                     save=bool(body.get("save")),
+                    creds=body.get("creds"),
+                    profile_id=body.get("profile_id"),
+                )
+                return self._send_json(res)
+
+            if path == "/api/reports/generate":
+                res = generate_report(
+                    site_code=body.get("site_code") or "",
+                    ips=body.get("ips"),
+                    mode=body.get("mode") or "live",
+                    organization=body.get("organization") or "",
+                    project_title=body.get("project_title") or "",
+                    author=body.get("author") or "",
+                    doc_version=body.get("doc_version") or "1.0",
+                    include_aps=bool(body.get("include_aps", True)),
+                    include_endpoints=bool(body.get("include_endpoints", True)),
                     creds=body.get("creds"),
                     profile_id=body.get("profile_id"),
                 )
@@ -335,6 +368,9 @@ class NetOpsHandler(BaseHTTPRequestHandler):
             if path == "/api/topologies":
                 tid = (qs.get("id", [""])[0]).strip()
                 return self._send_json({"topologies": delete_topology(tid)})
+            if path == "/api/reports":
+                rid = (qs.get("id", [""])[0]).strip()
+                return self._send_json({"reports": delete_report(rid)})
             return self._send_json({"error": "Endpoint not found"}, status=404)
         except ValueError as e:
             return self._send_json({"error": str(e)}, status=400)

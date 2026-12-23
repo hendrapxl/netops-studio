@@ -22,6 +22,7 @@ Manage multi-site inventories across **30 network vendor drivers**, named SSH cr
   - Downloadable sample CSV templates and safe inventory CSV export (zero passwords).
 - **Parallel Configuration Backup:** Multi-vendor backup commands (`show running-config`, `/export terse`, `show full-configuration`, `display current-configuration`, `show configuration | display set`, etc.) saved per site + downloadable ZIP archive.
 - **Batch Show CLI (Read-Only Guard):** Execute read-only commands (`show`, `display`, `get`, `diagnose sys/hardware/netlink`, MikroTik `print` / `/export terse`) across many devices simultaneously with strict blocking of mutating keywords.
+- **White-Label Report Generator (Excel & PDF):** Auto-generate professional as-built documentation per **site** or per **device** directly from live SSH polling or saved workspace data — 7-sheet styled `.xlsx` workbook (`Executive_Summary`, `Device_Inventory`, `Switch_CDP_LLDP`, `Port_Mapping`, `VLAN_IP_Subnet`, `Endpoints_and_APs`, `Technical_Findings`) + landscape `.pdf` (via local Chrome/Edge/Chromium) with embedded vector 3D isometric topology and zero company logos.
 
 ## Supported Vendors & Products (30 Netmiko Drivers)
 

@@ -47,6 +47,7 @@
       <button class="tab active" data-tab="quickstart">Quick Start</button>
       <button class="tab" data-tab="inspect">Switch &amp; Port Check</button>
       <button class="tab" data-tab="topology">Topology Studio</button>
+      <button class="tab" data-tab="reports">Reports (Excel &amp; PDF)</button>
       <button class="tab" data-tab="devices">Devices, Batch &amp; Credentials</button>
       <button class="tab" data-tab="backup">Backup Config</button>
       <button class="tab" data-tab="cli">Show CLI (Read-Only)</button>
@@ -89,9 +90,12 @@
           </div>
           <div class="card qs-step">
             <div class="step-badge">LANGKAH 3</div>
-            <h3>Lihat &amp; Generate Topologi</h3>
-            <p class="muted">Buka diagram topologi yang sudah ada di galeri atau auto-generate topologi baru dari link tersimpan / live CDP-LLDP. Klik node perangkat untuk langsung lompat ke inspeksi live.</p>
-            <button class="btn btn-primary btn-sm" data-goto="topology">Buka Topology Studio →</button>
+            <h3>Generate Topologi &amp; Report (Excel/PDF)</h3>
+            <p class="muted">Generate topologi 3D isometric dan export dokumentasi teknis lengkap (Excel 7-sheet + PDF landscape + topologi vektor, tanpa logo perusahaan) per site atau per device.</p>
+            <div class="btn-row-tight">
+              <button class="btn btn-primary btn-sm" data-goto="topology">Topology →</button>
+              <button class="btn btn-accent btn-sm" data-goto="reports">Reports Excel/PDF →</button>
+            </div>
           </div>
         </div>
 
@@ -273,6 +277,67 @@
             <span class="muted">Tertanam standalone di setiap file SVG yang di-export</span>
           </div>
           <div class="icon-strip" id="topo-icon-strip"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: REPORTS (EXCEL & PDF) -->
+      <section class="tab-panel" id="panel-reports">
+        <div class="card">
+          <div class="card-head">
+            <h2>Auto-Generate Technical Report (Excel &amp; PDF)</h2>
+            <span class="badge-ro">WHITE-LABEL · TANPA LOGO</span>
+          </div>
+          <p class="muted" style="margin-top:0">
+            Langsung menarik data hardware, port, PoE, VLAN, neighbor CDP/LLDP, endpoint (AP/CCTV/PC/Phone/Printer), topologi 3D vektor, dan temuan teknis — tanpa perlu perintah <code>show</code> manual.
+          </p>
+          <div class="grid-3">
+            <label>Site Scope
+              <select id="rep-site"></select>
+            </label>
+            <label>Switch / Device Scope
+              <select id="rep-device"><option value="">All Devices in Site</option></select>
+            </label>
+            <label>Data Source
+              <select id="rep-mode">
+                <option value="live">Live SSH (Auto-Poll Lengkap)</option>
+                <option value="saved">Saved Workspace Data (Cepat)</option>
+              </select>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-rep-generate">Generate Report (Excel &amp; PDF)</button>
+            <label class="chk"><input type="checkbox" id="rep-include-aps" checked /> Include APs</label>
+            <label class="chk"><input type="checkbox" id="rep-include-endpoints" checked /> Include Endpoints (CCTV/PC/Phone/Printer)</label>
+          </div>
+          <details class="adv-panel">
+            <summary>Opsi Lanjutan / Metadata Dokumen (White-Label — Tanpa Logo)</summary>
+            <div class="adv-body">
+              <div class="grid-4">
+                <label>Organization / Client
+                  <input id="rep-org" placeholder="Network Operations" />
+                </label>
+                <label>Project Title
+                  <input id="rep-title" placeholder="Network Infrastructure Technical Documentation" />
+                </label>
+                <label>Author / Engineer
+                  <input id="rep-author" placeholder="Network Engineering Team" />
+                </label>
+                <label>Version
+                  <input id="rep-version" value="1.0" placeholder="1.0" />
+                </label>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div id="rep-result" class="output-area"></div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Generated Reports History</h3>
+            <button class="btn btn-ghost btn-xs" id="btn-rep-refresh">Refresh</button>
+          </div>
+          <div class="table-wrap compact" id="rep-history"></div>
         </div>
       </section>
 

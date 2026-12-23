@@ -22,6 +22,7 @@ APP_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("NETOPS_DATA_DIR") or (APP_DIR / "data")).resolve()
 BACKUPS_DIR = DATA_DIR / "backups"
 TOPOLOGIES_DIR = DATA_DIR / "topologies"
+REPORTS_DIR = DATA_DIR / "reports"
 OUI_CACHE_DIR = Path(
     os.environ.get("NETOPS_OUI_DIR") or (DATA_DIR / "oui_cache")
 ).resolve()
@@ -208,7 +209,7 @@ _OUI_DB: dict[int, dict[str, str]] | None = None
 
 
 def ensure_dirs() -> None:
-    for d in (DATA_DIR, BACKUPS_DIR, TOPOLOGIES_DIR, OUI_CACHE_DIR, LOGS_DIR):
+    for d in (DATA_DIR, BACKUPS_DIR, TOPOLOGIES_DIR, REPORTS_DIR, OUI_CACHE_DIR, LOGS_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 

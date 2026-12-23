@@ -522,14 +522,14 @@ def classify_endpoint(
     if lldp and (lldp.get("name") or lldp.get("description")):
         blob = f"{lldp.get('name', '')} {lldp.get('description', '')} {desc_l}".lower()
         short_name = (lldp.get("name") or "").split(".")[0] or f"LLDP ({port})"
-        if any(k in blob for k in ("aruba", "ap-", "air-", "uap", "unifi", "ruckus", "eap", "wireless", "access point")) or re.search(r"\bap\d+", blob):
+        if any(k in blob for k in ("core", "jl6", "6300", "6200", "6400", "8325")):
+            return {"category": "Switch", "icon": "sw-core", "label": short_name, "vendor": lldp.get("description", "")[:28], "detail": lldp.get("description", "")[:32]}
+        if any(k in blob for k in ("switch", "catalyst", "c2960", "c9200", "c9300", "ex2300", "1930")):
+            return {"category": "Switch", "icon": "sw-l2", "label": short_name, "vendor": lldp.get("description", "")[:28], "detail": lldp.get("description", "")[:32]}
+        if any(k in blob for k in ("aruba", "ap-", "air-", "uap", "unifi", "ruckus", "eap", "wireless", "access point", "aos-8", "aos-10")) or re.search(r"\bap\d+", blob):
             return {"category": "AP", "icon": "aruba-ap", "label": short_name, "vendor": _short_vendor(lldp.get("description", "")) or "Wi-Fi AP", "detail": lldp.get("description", "")[:32]}
         if any(k in blob for k in ("phone", "yealink", "polycom", "grandstream", "voip")):
             return {"category": "Phone", "icon": "ip-phone", "label": short_name, "vendor": "IP Phone", "detail": lldp.get("description", "")[:32]}
-        if "core" in blob or "jl6" in blob or "6300" in blob:
-            return {"category": "Switch", "icon": "sw-core", "label": short_name, "vendor": lldp.get("description", "")[:28], "detail": lldp.get("description", "")[:32]}
-        if any(k in blob for k in ("switch", "catalyst", "c2960", "c9200", "ex2300")):
-            return {"category": "Switch", "icon": "sw-l2", "label": short_name, "vendor": lldp.get("description", "")[:28], "detail": lldp.get("description", "")[:32]}
         if any(k in blob for k in ("hikvision", "dahua", "axis", "uniview", "camera", "cctv")):
             return {"category": "CCTV", "icon": "cctv-cam", "label": short_name, "vendor": _short_vendor(lldp.get("description", "")) or "CCTV", "detail": lldp.get("description", "")[:32]}
 
@@ -1643,3 +1643,253 @@ def discover_topology(
         "svg": svg,
         "saved": saved_meta,
     }
+
+
+def _parse_vlan_brief_list(txt: str, dtype: str = "cisco_ios") -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    if dtype == "mikrotik_routeros":
+        for line in (txt or "").splitlines():
+            m_id = re.search(r"vlan-id=(\d+)", line)
+            m_name = re.search(r"name=(\S+)", line)
+            if m_id:
+                out.append({"vlan_id": m_id.group(1), "name": m_name.group(1) if m_name else f"VLAN{m_id.group(1)}", "status": "active"})
+        return out
+    for line in (txt or "").splitlines():
+        m = re.match(r"^(\d+)\s+(\S+)\s+(active|act/unsup|suspend)\b", line, re.I)
+        if m:
+            vid = int(m.group(1))
+            if vid in (1002, 1003, 1004, 1005):
+                continue
+            out.append({"vlan_id": str(vid), "name": m.group(2).strip(), "status": m.group(3).lower()})
+    return out
+
+
+def _parse_stp_mode(txt: str) -> str:
+    m = re.search(r"Switch is in\s+(\S+)\s+mode", txt or "", re.I)
+    if m:
+        return m.group(1).strip()
+    m2 = re.search(r"spanning-tree mode\s+(\S+)", txt or "", re.I)
+    return m2.group(1).strip() if m2 else ""
+
+
+def poll_device_for_report(
+    ip: str,
+    creds: dict[str, Any] | None = None,
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    """Read-only comprehensive poll for Excel/PDF technical report generation."""
+    dev = get_device_by_ip(ip) or {}
+    res: dict[str, Any] = {
+        "ip": ip,
+        "site_code": dev.get("site_code", ""),
+        "role": dev.get("role", "Access / Dist (L2)"),
+        "hostname": dev.get("hostname", ip),
+        "device_type": get_device_type(ip),
+        "model": dev.get("model", ""),
+        "ios": dev.get("ios", ""),
+        "sn": dev.get("sn", ""),
+        "uptime": "",
+        "stp_mode": "",
+        "clock": "",
+        "icon": dev.get("icon", ""),
+        "poe_budget": {"available_w": 0.0, "used_w": 0.0, "remaining_w": 0.0},
+        "ports_summary": "",
+        "poe_summary": "",
+        "ports": [],
+        "vlans": [],
+        "neighbors": [],
+        "endpoints": [],
+        "ok": False,
+        "error": "",
+    }
+    try:
+        conn, dtype = connect_device(ip, creds=creds, profile_id=profile_id)
+        res["device_type"] = dtype
+        try:
+            if dtype == "mikrotik_routeros":
+                clk = _safe_send(conn, "/system clock print", 20)
+                id_raw = _safe_send(conn, "/system identity print", 20)
+                ver_raw = _safe_send(conn, "/system resource print", 25)
+                st_raw = _safe_send(conn, "/interface print terse", 25)
+                vl_raw = _safe_send(conn, "/interface vlan print", 25)
+                nb_raw = _safe_send(conn, "/ip neighbor print detail", 25)
+                m = re.search(r"name:\s*(\S+)", id_raw)
+                if m:
+                    res["hostname"] = m.group(1)
+                vi = parse_version_info(ver_raw, dtype)
+                res["clock"] = clk.strip().splitlines()[0] if clk.strip() else ""
+                res["model"] = vi["model"] or res["model"]
+                res["ios"] = vi["os"] or res["ios"]
+                res["uptime"] = vi["uptime"]
+                st_rows = parse_mikrotik_interfaces(st_raw)
+                up_cnt = sum(1 for r in st_rows if r["status"] == "connected")
+                res["ports_summary"] = f"{up_cnt}/{len(st_rows)} Up" if st_rows else ""
+                res["vlans"] = _parse_vlan_brief_list(vl_raw, dtype)
+                for lport, info in parse_mikrotik_neighbors(nb_raw).items():
+                    cls = classify_endpoint({"name": info["name"], "platform": info["platform"]}, None, [], None, port=lport)
+                    res["neighbors"].append({
+                        "local_port": lport,
+                        "remote_port": info["remote_port"],
+                        "remote_name": info["name"],
+                        "remote_ip": info["ip"],
+                        "remote_model": info["platform"],
+                        "remote_icon": cls["icon"],
+                        "vendor": cls["vendor"],
+                        "vlan": "",
+                        "poe_watts": "",
+                        "protocol": info["protocol"],
+                    })
+                for r in st_rows:
+                    res["ports"].append({**r, "poe_watts": "", "device_type_tag": "", "neighbor_summary": "", "macs": []})
+                enrich_device_metadata(ip, model=res["model"], ios=res["ios"], sn=res["sn"], hostname=res["hostname"])
+                res["ok"] = True
+                return res
+
+            if dtype == "aruba_aoscx":
+                clk = _safe_send(conn, "show clock", 20)
+                hn = _safe_send(conn, "show hostname", 20).strip()
+                ver_raw = _safe_send(conn, "show version", 25)
+                stp_raw = _safe_send(conn, "show spanning-tree summary", 20)
+                vl_raw = _safe_send(conn, "show vlan", 25)
+                cdp_raw = _safe_send(conn, "show cdp neighbor-info detail", 25)
+                lldp_raw = _safe_send(conn, "show lldp neighbor-info detail", 25)
+                st_raw = ""
+                poe_raw = ""
+                mac_raw = ""
+            else:
+                clk = _safe_send(conn, "show clock", 20)
+                hn = parse_hostname(_safe_send(conn, "show running-config | include ^hostname", 20))
+                ver_raw = _safe_send(conn, "show version", 30)
+                stp_raw = _safe_send(conn, "show spanning-tree summary", 20)
+                st_raw = _safe_send(conn, "show interfaces status", 25)
+                vl_raw = _safe_send(conn, "show vlan brief", 25)
+                poe_raw = _safe_send(conn, "show power inline", 25)
+                cdp_raw = _safe_send(conn, "show cdp neighbors detail", 25)
+                lldp_raw = _safe_send(conn, "show lldp neighbors detail", 25)
+                mac_raw = _safe_send(conn, "show mac address-table dynamic", 25)
+
+            res["clock"] = clk.strip()
+            if hn and hn != "UNKNOWN":
+                res["hostname"] = hn
+            vi = parse_version_info(ver_raw, dtype)
+            res["model"] = vi["model"] or res["model"]
+            res["ios"] = vi["os"] or res["ios"]
+            res["sn"] = vi["sn"] or res["sn"]
+            res["uptime"] = vi["uptime"]
+            res["stp_mode"] = _parse_stp_mode(stp_raw)
+            res["vlans"] = _parse_vlan_brief_list(vl_raw, dtype)
+            enrich_device_metadata(ip, model=res["model"], ios=res["ios"], sn=res["sn"], hostname=res["hostname"])
+
+            st_rows = parse_status(st_raw)
+            st_map = {short_intf(r["port"]): r for r in st_rows}
+            poe_map = {short_intf(k): v for k, v in parse_poe(poe_raw).items()}
+            poe_budget = parse_poe_budget(poe_raw)
+            res["poe_budget"] = poe_budget
+            cdp_map = parse_cdp(cdp_raw)
+            lldp_map = parse_lldp(lldp_raw)
+            mac_map = parse_mac_table(mac_raw)
+
+            if st_rows:
+                up_cnt = sum(1 for r in st_rows if r["status"] == "connected")
+                res["ports_summary"] = f"{up_cnt}/{len(st_rows)} Up"
+            poe_on_cnt = sum(1 for p in poe_map.values() if p["oper"] == "on")
+            poe_sum_w = round(sum(float(p["watts"]) for p in poe_map.values() if p["oper"] == "on"), 1)
+            if poe_budget["available_w"] > 0:
+                res["poe_summary"] = f"⚡PoE {poe_budget['used_w']:.1f}/{poe_budget['available_w']:.0f}W ({poe_on_cnt}p)"
+            elif poe_on_cnt > 0:
+                res["poe_summary"] = f"⚡PoE {poe_sum_w:.1f}W ({poe_on_cnt}p)"
+
+            nb_ports: set[str] = set()
+            for lport, info in cdp_map.items():
+                rname = info["name"].split(".")[0].strip()
+                if not rname:
+                    continue
+                nb_ports.add(lport)
+                po = poe_map.get(lport)
+                st_r = st_map.get(lport, {})
+                cls = classify_endpoint(info, None, mac_map.get(lport, []), po, desc=st_r.get("name", ""), vlan=st_r.get("vlan", ""), port=lport)
+                res["neighbors"].append({
+                    "local_port": lport,
+                    "remote_port": short_intf(info["remote_port"]),
+                    "remote_name": rname,
+                    "remote_ip": info.get("ip", ""),
+                    "remote_model": info.get("platform", ""),
+                    "remote_icon": cls["icon"],
+                    "vendor": cls["vendor"],
+                    "vlan": st_r.get("vlan", ""),
+                    "poe_watts": po["watts"] if po and po["oper"] == "on" else "",
+                    "protocol": "CDP",
+                })
+            for lport, info in lldp_map.items():
+                if lport in nb_ports:
+                    continue
+                rname = info["name"].split(".")[0].strip()
+                if not rname:
+                    continue
+                nb_ports.add(lport)
+                po = poe_map.get(lport)
+                st_r = st_map.get(lport, {})
+                cls = classify_endpoint(None, info, mac_map.get(lport, []), po, desc=st_r.get("name", ""), vlan=st_r.get("vlan", ""), port=lport)
+                res["neighbors"].append({
+                    "local_port": lport,
+                    "remote_port": short_intf(info["remote_port"]),
+                    "remote_name": rname,
+                    "remote_ip": info.get("ip", ""),
+                    "remote_model": info.get("description", "")[:32],
+                    "remote_icon": cls["icon"],
+                    "vendor": cls["vendor"],
+                    "vlan": st_r.get("vlan", ""),
+                    "poe_watts": po["watts"] if po and po["oper"] == "on" else "",
+                    "protocol": "LLDP",
+                })
+
+            for r in st_rows:
+                lp = short_intf(r["port"])
+                po = poe_map.get(lp)
+                pw = po["watts"] if po and po["oper"] == "on" else ""
+                cd = cdp_map.get(lp)
+                ll = lldp_map.get(lp)
+                macs = mac_map.get(lp, [])
+                cls = (
+                    classify_endpoint(cd, ll, macs, po, desc=r.get("name", ""), vlan=r.get("vlan", ""), port=lp)
+                    if r["status"] == "connected"
+                    else {"category": "", "icon": "", "label": "", "vendor": "", "detail": ""}
+                )
+                if cd:
+                    peer_str = f"CDP: {cd['name'].split('.')[0]} [{short_intf(cd['remote_port'])}]"
+                elif ll and ll["name"]:
+                    peer_str = f"LLDP: {ll['name'].split('.')[0]} [{short_intf(ll['remote_port'])}]"
+                elif macs and len(macs) <= 2:
+                    v = _short_vendor(macs[0]["vendor"])
+                    peer_str = f"{macs[0]['mac']}" + (f" ({v})" if v else "")
+                elif macs:
+                    peer_str = f"{len(macs)} MACs"
+                else:
+                    peer_str = ""
+                res["ports"].append({
+                    **r,
+                    "poe_watts": pw,
+                    "device_type_tag": cls["category"],
+                    "device_icon": cls["icon"],
+                    "neighbor_summary": peer_str,
+                    "macs": macs[:5],
+                })
+                if r["status"] == "connected" and lp not in nb_ports and not lp.startswith("Po") and r["vlan"] != "trunk" and (macs or pw):
+                    if cls["icon"]:
+                        res["endpoints"].append({
+                            "local_port": lp,
+                            "label": cls["label"],
+                            "category": cls["category"],
+                            "icon": cls["icon"],
+                            "vendor": cls["vendor"],
+                            "mac": macs[0]["mac"] if macs else "",
+                            "vlan": r.get("vlan", ""),
+                            "speed": r.get("speed", ""),
+                            "poe_watts": pw,
+                        })
+            res["ok"] = True
+        finally:
+            conn.disconnect()
+    except Exception as e:
+        res["error"] = str(e)
+    return res

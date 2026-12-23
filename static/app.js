@@ -167,6 +167,7 @@ function renderWorkspace(ws) {
 
   preserve("#ins-site", siteOptionsHtml(true, "All Sites"));
   preserve("#topo-site", siteOptionsHtml(true, "All Sites"));
+  preserve("#rep-site", siteOptionsHtml(true, "All Sites"));
   preserve("#dev-filter-site", siteOptionsHtml(true, "All Sites"));
   preserve("#bk-site-filter", siteOptionsHtml(true, "All Sites"));
   preserve("#cli-site-filter", siteOptionsHtml(true, "All Sites"));
@@ -176,6 +177,7 @@ function renderWorkspace(ws) {
 
   renderInspectDeviceOptions();
   renderTopoDeviceOptions();
+  renderReportDeviceOptions();
   renderCredentialsTable();
   renderSitesTable();
   renderDevicesTable();
@@ -206,6 +208,25 @@ function renderTopoDeviceOptions() {
   const el = $("#topo-device");
   if (!el) return;
   const sc = $("#topo-site").value;
+  const devs = state.ws.devices.filter((d) => !sc || d.site_code === sc);
+  const prev = el.value;
+  el.innerHTML =
+    '<option value="">All Devices in Site</option>' +
+    devs
+      .map(
+        (d) =>
+          `<option value="${esc(d.ip)}">${esc(d.hostname)} — ${esc(d.ip)}${
+            d.ssh_supported === false ? " (non-SSH)" : ""
+          }</option>`
+      )
+      .join("");
+  if (prev && devs.some((d) => d.ip === prev)) el.value = prev;
+}
+
+function renderReportDeviceOptions() {
+  const el = $("#rep-device");
+  if (!el) return;
+  const sc = $("#rep-site").value;
   const devs = state.ws.devices.filter((d) => !sc || d.site_code === sc);
   const prev = el.value;
   el.innerHTML =
@@ -844,6 +865,114 @@ function exportCurrentPng() {
 }
 
 // ---------------------------------------------------------------------------
+// Tab 4: Reports (Excel & PDF — White-Label)
+// ---------------------------------------------------------------------------
+async function loadReports() {
+  const wrap = $("#rep-history");
+  if (!wrap) return;
+  try {
+    const res = await api("/api/reports");
+    const items = res.reports || [];
+    if (!items.length) {
+      wrap.innerHTML = '<div class="empty-state" style="padding:14px">Belum ada report. Pilih site atau device lalu klik Generate Report.</div>';
+      return;
+    }
+    wrap.innerHTML = `
+      <table>
+        <thead><tr><th>Scope</th><th>Mode</th><th>Created</th><th>Stats</th><th>Export</th><th></th></tr></thead>
+        <tbody>
+          ${items
+            .map(
+              (r) => `<tr>
+                <td><b>${esc(r.scope_label)}</b><div class="muted">${esc(r.organization)}</div></td>
+                <td><span class="tag tag-info">${esc(r.mode)}</span></td>
+                <td class="mono">${esc((r.created_at || "").replace("T", " "))}</td>
+                <td class="muted">${r.device_count}d · ${r.port_count}p · ${r.vlan_count}v · ${r.endpoint_count}ep</td>
+                <td style="white-space:nowrap">
+                  <a class="btn btn-primary btn-xs" href="${esc(r.xlsx_url)}">Excel</a>
+                  ${r.has_pdf ? `<a class="btn btn-accent btn-xs" href="${esc(r.pdf_url)}">PDF</a>` : ""}
+                  <a class="btn btn-ghost btn-xs" href="${esc(r.html_url)}&amp;preview=1" target="_blank" rel="noopener">Preview</a>
+                </td>
+                <td><button class="btn btn-danger btn-xs" onclick="delReport('${esc(r.id)}')">Del</button></td>
+              </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>`;
+  } catch (e) {
+    toast(e.message, "err");
+  }
+}
+
+window.delReport = async (id) => {
+  if (!confirm("Delete this report bundle?")) return;
+  try {
+    await api(`/api/reports?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    await loadReports();
+    toast("Report deleted.");
+  } catch (e) {
+    toast(e.message, "err");
+  }
+};
+
+async function runGenerateReport() {
+  const site_code = $("#rep-site").value;
+  const deviceIp = $("#rep-device").value;
+  const mode = $("#rep-mode").value;
+  const organization = $("#rep-org").value.trim();
+  const project_title = $("#rep-title").value.trim();
+  const author = $("#rep-author").value.trim();
+  const doc_version = $("#rep-version").value.trim() || "1.0";
+  const include_aps = $("#rep-include-aps").checked;
+  const include_endpoints = $("#rep-include-endpoints").checked;
+  const btn = $("#btn-rep-generate");
+  btn.disabled = true;
+  $("#rep-result").innerHTML = `<div class="card"><div class="empty-state">Generating Excel (.xlsx) &amp; PDF (.pdf) report with embedded isometric topology...</div></div>`;
+  try {
+    const r = await api("/api/reports/generate", {
+      method: "POST",
+      body: JSON.stringify({
+        site_code,
+        ...(deviceIp ? { ips: [deviceIp] } : {}),
+        mode,
+        organization,
+        project_title,
+        author,
+        doc_version,
+        include_aps,
+        include_endpoints,
+        ...getAuthPayload(),
+      }),
+    });
+    $("#rep-result").innerHTML = `<div class="card">
+      <div class="card-head">
+        <h3>Report Ready — ${esc(r.scope_label)}</h3>
+        <div class="btn-row-tight">
+          <a class="btn btn-primary btn-sm" href="${esc(r.xlsx_url)}">Download Excel (.xlsx)</a>
+          ${r.has_pdf ? `<a class="btn btn-accent btn-sm" href="${esc(r.pdf_url)}">Download PDF (.pdf)</a>` : ""}
+          <a class="btn btn-ghost btn-sm" href="${esc(r.html_url)}&amp;preview=1" target="_blank" rel="noopener">Preview HTML ↗</a>
+        </div>
+      </div>
+      <div class="summary-grid">
+        <div class="kpi"><div class="lbl">Devices</div><div class="val">${r.device_count}</div></div>
+        <div class="kpi"><div class="lbl">Ports</div><div class="val">${r.port_count}</div></div>
+        <div class="kpi"><div class="lbl">VLANs</div><div class="val">${r.vlan_count}</div></div>
+        <div class="kpi"><div class="lbl">Endpoints &amp; APs</div><div class="val">${r.endpoint_count}</div></div>
+        <div class="kpi"><div class="lbl">Findings</div><div class="val">${r.finding_count}</div></div>
+      </div>
+      ${r.warnings && r.warnings.length ? `<div class="muted">Notes: ${r.warnings.map(esc).join(" | ")}</div>` : ""}
+    </div>`;
+    toast(`Report generated (${r.scope_label}).`);
+    await loadReports();
+  } catch (err) {
+    toast(err.message, "err");
+    $("#rep-result").innerHTML = `<div class="card"><span class="tag tag-err">Error</span> <pre class="cli-out">${esc(err.message)}</pre></div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Tab 5: Backups
 // ---------------------------------------------------------------------------
 async function loadBackupBatches() {
@@ -923,6 +1052,11 @@ function bindEvents() {
   // Topology Studio
   $("#topo-site").addEventListener("change", renderTopoDeviceOptions);
   $("#btn-topo-generate").addEventListener("click", generateTopology);
+
+  // Reports (Excel & PDF)
+  if ($("#rep-site")) $("#rep-site").addEventListener("change", renderReportDeviceOptions);
+  if ($("#btn-rep-generate")) $("#btn-rep-generate").addEventListener("click", runGenerateReport);
+  if ($("#btn-rep-refresh")) $("#btn-rep-refresh").addEventListener("click", loadReports);
   $("#btn-topo-dl-svg").addEventListener("click", exportCurrentSvg);
   $("#btn-topo-dl-png").addEventListener("click", exportCurrentPng);
   $("#btn-zoom-in").addEventListener("click", () => { state.view.scale = Math.min(4, state.view.scale * 1.2); applyTopoTransform(); });
@@ -1213,6 +1347,7 @@ function bindEvents() {
   bindEvents();
   await refreshWorkspace();
   await loadTopologies();
+  await loadReports();
   await loadIconLibrary();
   await loadBackupBatches();
   if (state.topologies.length) {
