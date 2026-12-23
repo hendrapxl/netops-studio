@@ -1,5 +1,5 @@
 {
-  "version": "2.3.0",
+  "version": "2.3.1",
   "released_at": "2026-12-23",
-  "notes": "Enterprise Blueprint (Visio-style) automatic topology layout with Core frame, upward/downward fans, rotated port labels, and numbered legend"
+  "notes": "Dynamic vertical stem clearance for long port/VLAN/PoE labels in Enterprise Blueprint topology"
 }

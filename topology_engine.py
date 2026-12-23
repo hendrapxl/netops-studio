@@ -595,7 +595,7 @@ def _render_blueprint_svg(
     lower_switches: list[dict[str, Any]] = []
     mid_switches: list[dict[str, Any]] = []
 
-    ep_step = 88.0
+    ep_step = 96.0
     sw_gap = 56.0
     min_sw_w = 215.0
 
@@ -700,6 +700,30 @@ def _render_blueprint_svg(
     has_upper_sw = bool(upper_switches)
     has_lower_sw = bool(lower_switches)
 
+    # Clean port label helper (no raw MAC, no dummy "eth0") — defined early to size vertical stems accurately
+    def _clean_ep_label(port_a: str, lk: dict[str, Any]) -> str:
+        parts_lbl: list[str] = []
+        if port_a and not _is_mac_like(port_a):
+            parts_lbl.append(port_a)
+        vl = str(lk.get("vlan") or "").strip()
+        if vl and vl not in ("-", "trunk"):
+            parts_lbl.append(f"V{vl}")
+        pw = str(lk.get("poe_watts") or "").strip()
+        if pw:
+            parts_lbl.append(f"{pw}W")
+        return " · ".join(parts_lbl)
+
+    max_up_lbl = max(
+        (len(_clean_ep_label(p, lk)[:24]) for s in (upper_switches + mid_switches) for (_ep, p, _pb, lk) in sw_up_fan.get(s["id"], [])),
+        default=0,
+    )
+    max_dn_lbl = max(
+        (len(_clean_ep_label(p, lk)[:24]) for s in (lower_switches + mid_switches) for (_ep, p, _pb, lk) in sw_dn_fan.get(s["id"], [])),
+        default=0,
+    )
+    up_stem_len = max(72.0, min(155.0, max_up_lbl * 5.0 + 26.0))
+    dn_stem_len = max(72.0, min(155.0, max_dn_lbl * 5.0 + 26.0))
+
     y_cur = banner_h + 36.0
     y_up_ep = 0.0
     y_up_bus = 0.0
@@ -712,13 +736,13 @@ def _render_blueprint_svg(
     if single_split_mode:
         if has_upper_ep:
             y_up_ep = y_cur + 96.0
-            y_up_bus = y_up_ep + 92.0
+            y_up_bus = y_up_ep + 28.0 + up_stem_len
             y_mid = y_up_bus + 72.0
         else:
             y_mid = y_cur + 120.0
         if has_lower_ep:
             y_lo_bus = y_mid + 122.0
-            y_lo_ep = y_lo_bus + 92.0
+            y_lo_ep = y_lo_bus + 28.0 + dn_stem_len
             bottom_content = y_lo_ep + 96.0
         else:
             bottom_content = y_mid + 120.0
@@ -726,7 +750,7 @@ def _render_blueprint_svg(
         if has_upper_sw:
             if has_upper_ep:
                 y_up_ep = y_cur + 96.0
-                y_up_bus = y_up_ep + 92.0
+                y_up_bus = y_up_ep + 28.0 + up_stem_len
                 y_up_sw = y_up_bus + 66.0
             else:
                 y_up_sw = y_cur + 80.0
@@ -741,7 +765,7 @@ def _render_blueprint_svg(
             y_lo_sw = y_highway_top + highway_h + 44.0
             if has_lower_ep:
                 y_lo_bus = y_lo_sw + 94.0
-                y_lo_ep = y_lo_bus + 92.0
+                y_lo_ep = y_lo_bus + 28.0 + dn_stem_len
                 bottom_content = y_lo_ep + 98.0
             else:
                 bottom_content = y_lo_sw + 118.0
@@ -850,19 +874,6 @@ def _render_blueprint_svg(
         px, py = node_pos.get(n["id"], (canvas_w / 2.0, y_mid))
         n["x"], n["y"] = px, py
 
-    # Clean port label helper (no raw MAC, no dummy "eth0")
-    def _clean_ep_label(port_a: str, lk: dict[str, Any]) -> str:
-        parts_lbl: list[str] = []
-        if port_a and not _is_mac_like(port_a):
-            parts_lbl.append(port_a)
-        vl = str(lk.get("vlan") or "").strip()
-        if vl and vl not in ("-", "trunk"):
-            parts_lbl.append(f"V{vl}")
-        pw = str(lk.get("poe_watts") or "").strip()
-        if pw:
-            parts_lbl.append(f"{pw}W")
-        return " · ".join(parts_lbl)
-
     def _clean_infra_label(lk: dict[str, Any]) -> str:
         pa, pb = lk["port_a"], lk["port_b"]
         show_pb = bool(pb) and not _is_mac_like(pb)
@@ -932,10 +943,10 @@ def _render_blueprint_svg(
             lbl = _clean_ep_label(port_a, lk)
             if lbl:
                 ly_mid = (bus_y + ep_anchor_y) / 2.0
-                lx = ex - 6.0
+                lx = ex - 7.5
                 fg = pal["wire_poe"] if is_poe else pal["muted_fg"]
                 label_elems.append(
-                    f'  <text x="{lx:.1f}" y="{ly_mid:.1f}" fill="{fg}" font-size="8.0" font-weight="{"700" if is_poe else "600"}" '
+                    f'  <text x="{lx:.1f}" y="{ly_mid:.1f}" fill="{fg}" font-size="7.8" font-weight="{"700" if is_poe else "600"}" '
                     f'text-anchor="middle" transform="rotate(-90 {lx:.1f} {ly_mid:.1f})">{_esc(lbl[:24])}</text>'
                 )
 
