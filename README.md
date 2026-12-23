@@ -13,7 +13,7 @@ Manage multi-site inventories across **30 network vendor drivers**, named SSH cr
   - Automatic endpoint detection & classification: **Access Points, CCTV/IP Cameras, PCs/Workstations, IP Phones, Printers, Servers, and neighbor switches** (using built-in + cached IEEE OUI vendor prefixes).
   - Switch info cards (Model, OS Version, Serial Number, Ports Up/Total, PoE Draw/Budget) and amber PoE wattage badges on powered port links.
   - Built-in 20-icon asset library: `cloud-wan`, `isp-modem`, `router-box`, `sdwan-box`, `firewall-box`, `vpn-gw`, `loadbalancer-box`, `wlc-box`, `sw-core`, `sw-l2`, `sw-instanton`, `sw-cctv`, `server-box`, `aruba-ap`, `aruba-ap-off`, `cctv-cam`, `pc-workstation`, `ip-phone`, `printer-box`, `endpoint-generic`.
-  - Scroll-zoom, click-drag pan, Light/Dark themes, click-node-to-inspect jump, SVG download, and client-side PNG export.
+  - Scroll-zoom, click-drag pan, Light/Dark themes, click-node-to-inspect jump, SVG download, client-side PNG export, and standalone **Landscape A3 PDF export** (single diagram or multi-page All-Sites Topology Book via `resvg-py` + `reportlab`).
   - Upload and browse existing `.svg`, `.png`, `.jpg`, and `.webp` diagrams.
 - **Dynamic Devices, Batch Import & Credentials:**
   - Named SSH credential profiles stored locally in gitignored `data/credentials.json` (never returned in plaintext by the API).
@@ -22,7 +22,7 @@ Manage multi-site inventories across **30 network vendor drivers**, named SSH cr
   - Downloadable sample CSV templates and safe inventory CSV export (zero passwords).
 - **Parallel Configuration Backup:** Multi-vendor backup commands (`show running-config`, `/export terse`, `show full-configuration`, `display current-configuration`, `show configuration | display set`, etc.) saved per site + downloadable ZIP archive.
 - **Batch Show CLI (Read-Only Guard):** Execute read-only commands (`show`, `display`, `get`, `diagnose sys/hardware/netlink`, MikroTik `print` / `/export terse`) across many devices simultaneously with strict blocking of mutating keywords.
-- **White-Label Report Generator (Excel & PDF):** Auto-generate professional as-built documentation per **site** or per **device** directly from live SSH polling or saved workspace data — 7-sheet styled `.xlsx` workbook (`Executive_Summary`, `Device_Inventory`, `Switch_CDP_LLDP`, `Port_Mapping`, `VLAN_IP_Subnet`, `Endpoints_and_APs`, `Technical_Findings`) + landscape `.pdf` (via local Chrome/Edge/Chromium) with embedded vector 3D isometric topology and zero company logos.
+- **White-Label Report Generator (Excel, Full PDF & Topology PDF):** Auto-generate professional as-built documentation per **site**, per **device**, or **All Sites** directly from live SSH polling or saved workspace data — 7-sheet styled `.xlsx` workbook (`Executive_Summary`, `Device_Inventory`, `Switch_CDP_LLDP`, `Port_Mapping`, `VLAN_IP_Subnet`, `Endpoints_and_APs`, `Technical_Findings`), native landscape A4 `.pdf` with high-resolution **3D isometric topology** (identical to Topology Studio, rendered via `resvg-py`), and dedicated **Landscape A3 Topology-Only PDF** (single sheet or multi-page All-Sites book) with zero company logos.
 
 ## Supported Vendors & Products (30 Netmiko Drivers)
 
@@ -51,6 +51,20 @@ chmod +x start.sh && ./start.sh
 ```
 
 Open `http://127.0.0.1:8899` in your browser and follow the **Quick Start** tab.
+
+## Updating to the Latest Version
+
+Your local `data/` and `logs/` folders (devices, SSH profiles, backups, topologies, reports) are gitignored and **never overwritten** when updating.
+
+- **Windows:** Double-click `update.bat` (or run `.\update.ps1` in PowerShell)
+- **Linux / macOS:** Run `./update.sh`
+- **Manual (any OS):**
+  ```bash
+  git pull --ff-only origin main
+  pip install -r requirements.txt
+  ```
+
+The app also performs a lightweight, offline-safe public check against GitHub on load and shows an **Update Available** badge if a newer commit is published.
 
 ## Publish to GitHub Safely
 
@@ -82,6 +96,7 @@ git push -u origin main
 2. Jalankan `start.bat` (atau `.\start.ps1` / `./start.sh`), lalu buka `http://127.0.0.1:8899`.
 3. Ikuti 3 langkah di tab **Quick Start** untuk simpan profil SSH, import device secara batch, cek device/port, backup ZIP, dan generate topologi.
 4. Semua data lokal otomatis disimpan di folder `data/` yang masuk `.gitignore`, sehingga aman untuk dibagikan di GitHub.
+5. **Cara update ke versi terbaru:** double-click `update.bat` (Windows), jalankan `./update.sh` (Linux/macOS), atau manual `git pull --ff-only origin main && pip install -r requirements.txt`. Folder `data/` kamu tetap aman.
 
 ## License
 

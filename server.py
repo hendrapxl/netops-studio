@@ -7,7 +7,13 @@ import base64
 import io
 import json
 import mimetypes
+import os
+import re
+import shutil
+import subprocess
+import time
 import traceback
+import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -16,6 +22,7 @@ from urllib.parse import parse_qs, urlparse
 from report_engine import (
     delete_report,
     generate_report,
+    generate_topology_pdf_report,
     get_report_file,
     list_reports,
 )
@@ -50,6 +57,7 @@ from storage import (
 )
 from topology_engine import (
     delete_topology,
+    export_topology_pdf_bytes,
     get_icon_catalog,
     get_topology_file,
     list_topologies,
@@ -57,6 +65,85 @@ from topology_engine import (
 )
 
 STATIC_DIR = APP_DIR / "static"
+REPO_URL = "https://github.com/hendrapxl/netops-studio"
+REPO_API_COMMITS = "https://api.github.com/repos/hendrapxl/netops-studio/commits/main"
+_UPDATE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+def _check_github_update(force: bool = False) -> dict[str, Any]:
+    now = time.time()
+    if not force and _UPDATE_CACHE["data"] is not None and (now - _UPDATE_CACHE["ts"]) < 600:
+        return _UPDATE_CACHE["data"]
+
+    local_sha = ""
+    try:
+        git_bin = shutil.which("git")
+        if not git_bin:
+            local_app = os.environ.get("LOCALAPPDATA", "")
+            cand = os.path.join(local_app, "Programs", "MinGit", "cmd", "git.exe")
+            if local_app and os.path.isfile(cand):
+                git_bin = cand
+        if not git_bin:
+            raise FileNotFoundError("git not found")
+        local_sha = subprocess.check_output(
+            [git_bin, "-C", str(APP_DIR), "rev-parse", "HEAD"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except Exception:
+        res = {
+            "checked": False,
+            "offline": False,
+            "update_available": False,
+            "local_sha": "",
+            "remote_sha": "",
+            "remote_message": "",
+            "remote_date": "",
+            "repo_url": REPO_URL,
+        }
+        _UPDATE_CACHE.update({"ts": now, "data": res})
+        return res
+
+    try:
+        req = urllib.request.Request(
+            REPO_API_COMMITS,
+            headers={
+                "User-Agent": "NetOps-Studio",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        remote_sha = str(payload.get("sha") or "").strip()
+        commit_info = payload.get("commit") or {}
+        msg = str(commit_info.get("message") or "").splitlines()[0].strip()[:120]
+        rdate = str((commit_info.get("committer") or {}).get("date") or "")[:10]
+        update_available = bool(remote_sha and local_sha and remote_sha != local_sha)
+        res = {
+            "checked": True,
+            "offline": False,
+            "update_available": update_available,
+            "local_sha": local_sha[:7],
+            "remote_sha": remote_sha[:7],
+            "remote_message": msg,
+            "remote_date": rdate,
+            "repo_url": REPO_URL,
+        }
+    except Exception:
+        res = {
+            "checked": False,
+            "offline": True,
+            "update_available": False,
+            "local_sha": local_sha[:7],
+            "remote_sha": "",
+            "remote_message": "",
+            "remote_date": "",
+            "repo_url": REPO_URL,
+        }
+
+    _UPDATE_CACHE.update({"ts": now, "data": res})
+    return res
 
 
 class NetOpsHandler(BaseHTTPRequestHandler):
@@ -118,6 +205,9 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                 return self._serve_static(path[len("/static/"):])
             if path == "/api/health":
                 return self._send_json({"status": "ok", "app": "NetOps Studio", "version": "2.1"})
+            if path == "/api/update-check":
+                force = qs.get("force", ["0"])[0] == "1"
+                return self._send_json(_check_github_update(force=force))
             if path in ("/api/workspace", "/api/inventory"):
                 return self._send_json(get_workspace_snapshot())
             if path == "/api/devices/export":
@@ -208,7 +298,7 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                 preview = qs.get("preview", ["0"])[0] == "1"
                 fpath, ctype, fname = get_report_file(rid, fmt)
                 headers = {}
-                if not preview and fmt in ("xlsx", "pdf"):
+                if not preview and fmt in ("xlsx", "pdf", "topo_pdf"):
                     headers["Content-Disposition"] = f'attachment; filename="{fname}"'
                 return self._send_bytes(fpath.read_bytes(), status=200, content_type=ctype, extra_headers=headers)
 
@@ -283,6 +373,92 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                 )
                 return self._send_json(res)
 
+            if path == "/api/topologies/export-pdf":
+                org = (body.get("organization") or "Network Operations").strip()
+                title = (body.get("title") or "Network Topology Diagram").strip()
+                if body.get("all_sites"):
+                    ws = get_workspace_snapshot()
+                    mode = body.get("mode") or "saved"
+                    theme = body.get("theme") or "light"
+                    include_aps = bool(body.get("include_aps", True))
+                    include_endpoints = bool(body.get("include_endpoints", True))
+                    creds = body.get("creds")
+                    profile_id = body.get("profile_id")
+                    pages = []
+                    sites_with_devs = [
+                        s
+                        for s in ws.get("sites", [])
+                        if any(d.get("site_code", "").upper() == s.get("code", "").upper() for d in ws.get("devices", []))
+                    ]
+                    if sites_with_devs:
+                        for s in sites_with_devs:
+                            sc_i = s["code"]
+                            sn_i = s.get("name") or sc_i
+                            res = discover_topology(
+                                site_code=sc_i,
+                                title=f"{sn_i} ({sc_i})",
+                                mode=mode,
+                                theme=theme,
+                                include_aps=include_aps,
+                                include_endpoints=include_endpoints,
+                                save=False,
+                                creds=creds,
+                                profile_id=profile_id,
+                            )
+                            pages.append(
+                                {
+                                    "title": f"{sn_i} ({sc_i})",
+                                    "svg": res["svg"],
+                                    "footer_left": f"{org}  ·  {sc_i} ({sn_i})  ·  {res['node_count']} nodes, {res['link_count']} links",
+                                }
+                            )
+                    else:
+                        res = discover_topology(
+                            mode=mode,
+                            theme=theme,
+                            include_aps=include_aps,
+                            include_endpoints=include_endpoints,
+                            save=False,
+                            creds=creds,
+                            profile_id=profile_id,
+                        )
+                        pages.append(
+                            {
+                                "title": title,
+                                "svg": res["svg"],
+                                "footer_left": f"{org}  ·  All Devices  ·  {res['node_count']} nodes, {res['link_count']} links",
+                            }
+                        )
+                    pdf_bytes = export_topology_pdf_bytes(pages, organization=org, doc_title="Network Topology — All Sites")
+                    return self._send_bytes(
+                        pdf_bytes,
+                        status=200,
+                        content_type="application/pdf",
+                        extra_headers={"Content-Disposition": 'attachment; filename="Network_Topology_All_Sites.pdf"'},
+                    )
+
+                svg_text = body.get("svg") or ""
+                tid = (body.get("id") or "").strip()
+                pg: dict[str, Any] = {"title": title, "footer_left": f"{org}  ·  {title}"}
+                if svg_text:
+                    pg["svg"] = svg_text
+                elif tid:
+                    fpath, ctype, _fname = get_topology_file(tid)
+                    if "svg" in ctype or fpath.suffix.lower() == ".svg":
+                        pg["svg"] = fpath.read_text(encoding="utf-8", errors="replace")
+                    else:
+                        pg["image_bytes"] = fpath.read_bytes()
+                else:
+                    return self._send_json({"error": "Provide 'svg', 'id', or 'all_sites': true."}, status=400)
+                pdf_bytes = export_topology_pdf_bytes([pg], organization=org, doc_title=title)
+                slug = re.sub(r"[^A-Za-z0-9_-]+", "_", title).strip("_")[:56] or "topology"
+                return self._send_bytes(
+                    pdf_bytes,
+                    status=200,
+                    content_type="application/pdf",
+                    extra_headers={"Content-Disposition": f'attachment; filename="{slug}.pdf"'},
+                )
+
             if path == "/api/reports/generate":
                 res = generate_report(
                     site_code=body.get("site_code") or "",
@@ -294,6 +470,23 @@ class NetOpsHandler(BaseHTTPRequestHandler):
                     doc_version=body.get("doc_version") or "1.0",
                     include_aps=bool(body.get("include_aps", True)),
                     include_endpoints=bool(body.get("include_endpoints", True)),
+                    creds=body.get("creds"),
+                    profile_id=body.get("profile_id"),
+                )
+                return self._send_json(res)
+
+            if path == "/api/reports/topology-pdf":
+                res = generate_topology_pdf_report(
+                    site_code=body.get("site_code") or "",
+                    ips=body.get("ips"),
+                    mode=body.get("mode") or "live",
+                    organization=body.get("organization") or "",
+                    project_title=body.get("project_title") or "",
+                    author=body.get("author") or "",
+                    doc_version=body.get("doc_version") or "1.0",
+                    include_aps=bool(body.get("include_aps", True)),
+                    include_endpoints=bool(body.get("include_endpoints", True)),
+                    theme=body.get("theme") or "light",
                     creds=body.get("creds"),
                     profile_id=body.get("profile_id"),
                 )

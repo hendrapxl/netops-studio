@@ -687,6 +687,7 @@ function displayTopoSvg(svgText, title, id = "") {
   $("#topo-stage").innerHTML = svgText;
   $("#btn-topo-dl-svg").disabled = false;
   $("#btn-topo-dl-png").disabled = false;
+  if ($("#btn-topo-dl-pdf")) $("#btn-topo-dl-pdf").disabled = false;
   attachSvgNodeClicks();
   setTimeout(fitTopoToViewport, 30);
 }
@@ -701,6 +702,7 @@ async function displayTopoAsset(rec) {
     $("#topo-stage").innerHTML = svgText;
     $("#btn-topo-dl-svg").disabled = false;
     $("#btn-topo-dl-png").disabled = false;
+    if ($("#btn-topo-dl-pdf")) $("#btn-topo-dl-pdf").disabled = false;
     attachSvgNodeClicks();
     setTimeout(fitTopoToViewport, 30);
   } else {
@@ -709,6 +711,7 @@ async function displayTopoAsset(rec) {
     img.onload = fitTopoToViewport;
     $("#btn-topo-dl-svg").disabled = true;
     $("#btn-topo-dl-png").disabled = false;
+    if ($("#btn-topo-dl-pdf")) $("#btn-topo-dl-pdf").disabled = false;
   }
   $$(".gallery-item").forEach((el) => el.classList.toggle("active", el.dataset.id === rec.id));
 }
@@ -864,6 +867,71 @@ function exportCurrentPng() {
   img.src = url;
 }
 
+async function exportCurrentPdf() {
+  if (!state.activeTopo.svg && !state.activeTopo.id) return toast("Load atau generate topologi dulu.", "warn");
+  const slug = (state.activeTopo.title || "topology").replace(/[^A-Za-z0-9_-]+/g, "_");
+  const btn = $("#btn-topo-dl-pdf");
+  if (btn) btn.disabled = true;
+  toast("Generating Landscape A3 Topology PDF...");
+  try {
+    const resp = await fetch("/api/topologies/export-pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        svg: state.activeTopo.svg || "",
+        id: state.activeTopo.id || "",
+        title: state.activeTopo.title || "Network Topology Diagram",
+      }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+      throw new Error(err.error || `HTTP ${resp.status}`);
+    }
+    const blob = await resp.blob();
+    downloadBlob(blob, `${slug}.pdf`);
+    toast(`Exported ${slug}.pdf`);
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function exportAllSitesTopoPdf() {
+  const mode = $("#topo-mode").value;
+  const theme = $("#topo-theme").value;
+  const include_aps = $("#topo-include-aps").checked;
+  const include_endpoints = $("#topo-include-endpoints") ? $("#topo-include-endpoints").checked : true;
+  const btn = $("#btn-topo-all-pdf");
+  if (btn) btn.disabled = true;
+  toast("Generating multi-page All-Sites Topology PDF (Landscape A3)...");
+  try {
+    const resp = await fetch("/api/topologies/export-pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        all_sites: true,
+        mode,
+        theme,
+        include_aps,
+        include_endpoints,
+        ...getAuthPayload(),
+      }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+      throw new Error(err.error || `HTTP ${resp.status}`);
+    }
+    const blob = await resp.blob();
+    downloadBlob(blob, "Network_Topology_All_Sites.pdf");
+    toast("Exported Network_Topology_All_Sites.pdf");
+  } catch (e) {
+    toast(e.message, "err");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Tab 4: Reports (Excel & PDF — White-Label)
 // ---------------------------------------------------------------------------
@@ -879,23 +947,28 @@ async function loadReports() {
     }
     wrap.innerHTML = `
       <table>
-        <thead><tr><th>Scope</th><th>Mode</th><th>Created</th><th>Stats</th><th>Export</th><th></th></tr></thead>
+        <thead><tr><th>Scope</th><th>Type / Mode</th><th>Created</th><th>Stats</th><th>Export</th><th></th></tr></thead>
         <tbody>
           ${items
-            .map(
-              (r) => `<tr>
+            .map((r) => {
+              const isTopoOnly = r.report_type === "topology";
+              const stats = isTopoOnly
+                ? `${r.page_count || 1} page(s) · ${r.endpoint_count || 0} nodes · ${r.port_count || 0} links`
+                : `${r.device_count}d · ${r.port_count}p · ${r.vlan_count}v · ${r.endpoint_count}ep`;
+              return `<tr>
                 <td><b>${esc(r.scope_label)}</b><div class="muted">${esc(r.organization)}</div></td>
-                <td><span class="tag tag-info">${esc(r.mode)}</span></td>
+                <td><span class="tag ${isTopoOnly ? "tag-warn" : "tag-info"}">${isTopoOnly ? "topology-pdf" : "full"}</span> <span class="tag tag-info">${esc(r.mode)}</span></td>
                 <td class="mono">${esc((r.created_at || "").replace("T", " "))}</td>
-                <td class="muted">${r.device_count}d · ${r.port_count}p · ${r.vlan_count}v · ${r.endpoint_count}ep</td>
+                <td class="muted">${esc(stats)}</td>
                 <td style="white-space:nowrap">
-                  <a class="btn btn-primary btn-xs" href="${esc(r.xlsx_url)}">Excel</a>
-                  ${r.has_pdf ? `<a class="btn btn-accent btn-xs" href="${esc(r.pdf_url)}">PDF</a>` : ""}
-                  <a class="btn btn-ghost btn-xs" href="${esc(r.html_url)}&amp;preview=1" target="_blank" rel="noopener">Preview</a>
+                  ${r.has_xlsx ? `<a class="btn btn-primary btn-xs" href="${esc(r.xlsx_url)}">Excel</a>` : ""}
+                  ${r.has_pdf && !isTopoOnly ? `<a class="btn btn-accent btn-xs" href="${esc(r.pdf_url)}">Full PDF</a>` : ""}
+                  ${r.has_topo_pdf ? `<a class="btn btn-primary btn-xs" href="${esc(r.topo_pdf_url)}">Topology PDF</a>` : (r.has_pdf && isTopoOnly ? `<a class="btn btn-primary btn-xs" href="${esc(r.pdf_url)}">Topology PDF</a>` : "")}
+                  ${r.has_html ? `<a class="btn btn-ghost btn-xs" href="${esc(r.html_url)}&amp;preview=1" target="_blank" rel="noopener">Preview</a>` : ""}
                 </td>
                 <td><button class="btn btn-danger btn-xs" onclick="delReport('${esc(r.id)}')">Del</button></td>
-              </tr>`
-            )
+              </tr>`;
+            })
             .join("")}
         </tbody>
       </table>`;
@@ -927,7 +1000,7 @@ async function runGenerateReport() {
   const include_endpoints = $("#rep-include-endpoints").checked;
   const btn = $("#btn-rep-generate");
   btn.disabled = true;
-  $("#rep-result").innerHTML = `<div class="card"><div class="empty-state">Generating Excel (.xlsx) &amp; PDF (.pdf) report with embedded isometric topology...</div></div>`;
+  $("#rep-result").innerHTML = `<div class="card"><div class="empty-state">Generating Excel (.xlsx), Full PDF (.pdf) &amp; Landscape A3 Topology PDF with 3D isometric diagram...</div></div>`;
   try {
     const r = await api("/api/reports/generate", {
       method: "POST",
@@ -948,9 +1021,10 @@ async function runGenerateReport() {
       <div class="card-head">
         <h3>Report Ready — ${esc(r.scope_label)}</h3>
         <div class="btn-row-tight">
-          <a class="btn btn-primary btn-sm" href="${esc(r.xlsx_url)}">Download Excel (.xlsx)</a>
-          ${r.has_pdf ? `<a class="btn btn-accent btn-sm" href="${esc(r.pdf_url)}">Download PDF (.pdf)</a>` : ""}
-          <a class="btn btn-ghost btn-sm" href="${esc(r.html_url)}&amp;preview=1" target="_blank" rel="noopener">Preview HTML ↗</a>
+          ${r.has_xlsx ? `<a class="btn btn-primary btn-sm" href="${esc(r.xlsx_url)}">Excel (.xlsx)</a>` : ""}
+          ${r.has_pdf ? `<a class="btn btn-accent btn-sm" href="${esc(r.pdf_url)}">Full PDF (.pdf)</a>` : ""}
+          ${r.has_topo_pdf ? `<a class="btn btn-primary btn-sm" href="${esc(r.topo_pdf_url)}">Topology PDF (A3)</a>` : ""}
+          ${r.has_html ? `<a class="btn btn-ghost btn-sm" href="${esc(r.html_url)}&amp;preview=1" target="_blank" rel="noopener">Preview HTML ↗</a>` : ""}
         </div>
       </div>
       <div class="summary-grid">
@@ -969,6 +1043,61 @@ async function runGenerateReport() {
     $("#rep-result").innerHTML = `<div class="card"><span class="tag tag-err">Error</span> <pre class="cli-out">${esc(err.message)}</pre></div>`;
   } finally {
     btn.disabled = false;
+  }
+}
+
+async function runGenerateTopologyPdf() {
+  const site_code = $("#rep-site").value;
+  const deviceIp = $("#rep-device").value;
+  const mode = $("#rep-mode").value;
+  const organization = $("#rep-org").value.trim();
+  const project_title = $("#rep-title").value.trim() || "Network Topology Diagram";
+  const author = $("#rep-author").value.trim();
+  const doc_version = $("#rep-version").value.trim() || "1.0";
+  const include_aps = $("#rep-include-aps").checked;
+  const include_endpoints = $("#rep-include-endpoints").checked;
+  const btn = $("#btn-rep-topo-pdf");
+  if (btn) btn.disabled = true;
+  $("#rep-result").innerHTML = `<div class="card"><div class="empty-state">Generating dedicated Landscape A3 3D Isometric Topology PDF (${!site_code && !deviceIp ? "multi-page All Sites" : "single sheet"})...</div></div>`;
+  try {
+    const r = await api("/api/reports/topology-pdf", {
+      method: "POST",
+      body: JSON.stringify({
+        site_code,
+        ...(deviceIp ? { ips: [deviceIp] } : {}),
+        mode,
+        organization,
+        project_title,
+        author,
+        doc_version,
+        include_aps,
+        include_endpoints,
+        theme: "light",
+        ...getAuthPayload(),
+      }),
+    });
+    $("#rep-result").innerHTML = `<div class="card">
+      <div class="card-head">
+        <h3>Topology PDF Ready — ${esc(r.scope_label)}</h3>
+        <div class="btn-row-tight">
+          <a class="btn btn-primary btn-sm" href="${esc(r.topo_pdf_url || r.pdf_url)}">Download Topology PDF (A3)</a>
+        </div>
+      </div>
+      <div class="summary-grid">
+        <div class="kpi"><div class="lbl">Pages</div><div class="val">${r.page_count || 1}</div></div>
+        <div class="kpi"><div class="lbl">Devices</div><div class="val">${r.device_count}</div></div>
+        <div class="kpi"><div class="lbl">Total Nodes</div><div class="val">${r.endpoint_count}</div></div>
+        <div class="kpi"><div class="lbl">Total Links</div><div class="val">${r.port_count}</div></div>
+      </div>
+      ${r.warnings && r.warnings.length ? `<div class="muted">Notes: ${r.warnings.map(esc).join(" | ")}</div>` : ""}
+    </div>`;
+    toast(`Topology PDF generated (${r.scope_label}).`);
+    await loadReports();
+  } catch (err) {
+    toast(err.message, "err");
+    $("#rep-result").innerHTML = `<div class="card"><span class="tag tag-err">Error</span> <pre class="cli-out">${esc(err.message)}</pre></div>`;
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1056,9 +1185,12 @@ function bindEvents() {
   // Reports (Excel & PDF)
   if ($("#rep-site")) $("#rep-site").addEventListener("change", renderReportDeviceOptions);
   if ($("#btn-rep-generate")) $("#btn-rep-generate").addEventListener("click", runGenerateReport);
+  if ($("#btn-rep-topo-pdf")) $("#btn-rep-topo-pdf").addEventListener("click", runGenerateTopologyPdf);
   if ($("#btn-rep-refresh")) $("#btn-rep-refresh").addEventListener("click", loadReports);
   $("#btn-topo-dl-svg").addEventListener("click", exportCurrentSvg);
   $("#btn-topo-dl-png").addEventListener("click", exportCurrentPng);
+  if ($("#btn-topo-dl-pdf")) $("#btn-topo-dl-pdf").addEventListener("click", exportCurrentPdf);
+  if ($("#btn-topo-all-pdf")) $("#btn-topo-all-pdf").addEventListener("click", exportAllSitesTopoPdf);
   $("#btn-zoom-in").addEventListener("click", () => { state.view.scale = Math.min(4, state.view.scale * 1.2); applyTopoTransform(); });
   $("#btn-zoom-out").addEventListener("click", () => { state.view.scale = Math.max(0.12, state.view.scale / 1.2); applyTopoTransform(); });
   $("#btn-zoom-reset").addEventListener("click", fitTopoToViewport);
@@ -1343,6 +1475,69 @@ function bindEvents() {
   $("#modal-close-bg").addEventListener("click", closeModal);
 }
 
+function showUpdateModal(info) {
+  const text = [
+    `Update baru NetOps Studio tersedia di GitHub!`,
+    ``,
+    `Versi lokal kamu : ${info.local_sha || "-"}`,
+    `Versi terbaru    : ${info.remote_sha || "-"} (${info.remote_date || "-"})`,
+    `Ringkasan update : ${info.remote_message || "-"}`,
+    ``,
+    `Aman: folder data/ & logs/ (device, credential, backup, report) TIDAK tersentuh saat update.`,
+    ``,
+    `--- Cara Update (Windows) ---`,
+    `Double-click file:  update.bat`,
+    `Atau via PowerShell:`,
+    `  .\\update.ps1`,
+    `Atau manual:`,
+    `  git pull --ff-only origin main`,
+    `  pip install -r requirements.txt`,
+    ``,
+    `--- Cara Update (Linux / macOS) ---`,
+    `  ./update.sh`,
+    `Atau manual:`,
+    `  git pull --ff-only origin main`,
+    `  python3 -m pip install -r requirements.txt`,
+    ``,
+    `Repo GitHub: ${info.repo_url || "https://github.com/hendrapxl/netops-studio"}`,
+  ].join("\n");
+  openModal("Update NetOps Studio Tersedia", text);
+}
+
+async function checkForUpdates() {
+  try {
+    const info = await api("/api/update-check");
+    if (!info || !info.update_available) return;
+    const btn = $("#btn-update-notice");
+    if (btn) {
+      btn.textContent = `Update Available (${info.remote_sha})`;
+      btn.style.display = "inline-flex";
+      btn.onclick = () => showUpdateModal(info);
+    }
+    const banner = $("#qs-update-banner");
+    if (banner) {
+      banner.style.display = "block";
+      banner.innerHTML = `<div class="card" style="border-color:#f59e0b;background:rgba(245,158,11,0.12);margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div>
+          <b>Update Baru Tersedia (${esc(info.local_sha)} → ${esc(info.remote_sha)})</b>
+          <div class="muted">${esc(info.remote_message || "New features & improvements available on GitHub.")} · Data lokal kamu tetap aman.</div>
+        </div>
+        <div class="btn-row-tight">
+          <button class="btn btn-sm" id="btn-qs-update-guide" style="background:#f59e0b;color:#111827;font-weight:700">Cara Update</button>
+          <a class="btn btn-ghost btn-sm" href="${esc(info.repo_url)}" target="_blank" rel="noopener">Lihat GitHub ↗</a>
+          <button class="btn btn-ghost btn-xs" id="btn-qs-update-dismiss" title="Tutup">✕</button>
+        </div>
+      </div>`;
+      const guideBtn = $("#btn-qs-update-guide");
+      if (guideBtn) guideBtn.onclick = () => showUpdateModal(info);
+      const disBtn = $("#btn-qs-update-dismiss");
+      if (disBtn) disBtn.onclick = () => { banner.style.display = "none"; };
+    }
+  } catch {
+    // Silent when offline or git unavailable
+  }
+}
+
 (async function boot() {
   bindEvents();
   await refreshWorkspace();
@@ -1353,4 +1548,5 @@ function bindEvents() {
   if (state.topologies.length) {
     displayTopoAsset(state.topologies[0]);
   }
+  checkForUpdates();
 })();

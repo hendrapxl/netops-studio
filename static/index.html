@@ -37,6 +37,7 @@
           <span class="pill">VLANs: <b id="stat-vlans">0</b></span>
           <span class="pill">Creds: <b id="stat-creds">0</b></span>
         </div>
+        <button class="btn btn-xs" id="btn-update-notice" style="display:none;background:#f59e0b;color:#111827;font-weight:700" title="New NetOps Studio update available on GitHub">Update Available</button>
         <span class="badge-ro" title="All SSH operations strictly enforce read-only commands">READ-ONLY GUARD</span>
         <button class="btn btn-ghost btn-sm" id="btn-refresh-ws" title="Reload workspace">Refresh</button>
       </div>
@@ -57,6 +58,7 @@
     <main class="content">
       <!-- TAB 1: QUICK START -->
       <section class="tab-panel active" id="panel-quickstart">
+        <div id="qs-update-banner" style="display:none"></div>
         <div class="hero-card">
           <div>
             <h1>Selamat datang di NetOps Studio 👋</h1>
@@ -220,6 +222,7 @@
 
           <div class="btn-row">
             <button class="btn btn-primary" id="btn-topo-generate">Generate Topology</button>
+            <button class="btn btn-accent btn-sm" id="btn-topo-all-pdf" title="Export 1 halaman landscape A3 per site (seperti PDF topologi multi-site)">Export All Sites PDF</button>
             <label class="chk"><input type="checkbox" id="topo-include-aps" checked /> Include APs</label>
             <label class="chk"><input type="checkbox" id="topo-include-endpoints" checked /> Include Endpoints (CCTV, PC, Phone, Printer)</label>
             <div class="spacer"></div>
@@ -252,6 +255,7 @@
                 <button class="btn btn-ghost btn-xs" id="btn-zoom-reset" title="Reset View">Reset</button>
                 <button class="btn btn-ghost btn-xs" id="btn-topo-dl-svg" disabled>Download SVG</button>
                 <button class="btn btn-accent btn-xs" id="btn-topo-dl-png" disabled>Export PNG</button>
+                <button class="btn btn-primary btn-xs" id="btn-topo-dl-pdf" disabled>Export PDF</button>
               </div>
             </div>
             <div class="topo-viewport" id="topo-viewport">
@@ -288,7 +292,7 @@
             <span class="badge-ro">WHITE-LABEL · TANPA LOGO</span>
           </div>
           <p class="muted" style="margin-top:0">
-            Langsung menarik data hardware, port, PoE, VLAN, neighbor CDP/LLDP, endpoint (AP/CCTV/PC/Phone/Printer), topologi 3D vektor, dan temuan teknis — tanpa perlu perintah <code>show</code> manual.
+            Langsung menarik data hardware, port, PoE, VLAN, neighbor CDP/LLDP, endpoint (AP/CCTV/PC/Phone/Printer), topologi 3D isometric resolusi penuh (Landscape A3, per-device / per-site / multi-page All Sites), dan temuan teknis — tanpa perlu perintah <code>show</code> manual.
           </p>
           <div class="grid-3">
             <label>Site Scope
@@ -306,6 +310,7 @@
           </div>
           <div class="btn-row">
             <button class="btn btn-primary" id="btn-rep-generate">Generate Report (Excel &amp; PDF)</button>
+            <button class="btn btn-accent" id="btn-rep-topo-pdf">Generate Topology PDF Only</button>
             <label class="chk"><input type="checkbox" id="rep-include-aps" checked /> Include APs</label>
             <label class="chk"><input type="checkbox" id="rep-include-endpoints" checked /> Include Endpoints (CCTV/PC/Phone/Printer)</label>
           </div>

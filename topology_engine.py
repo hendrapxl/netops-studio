@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 import json
 import re
 import threading
@@ -476,12 +477,12 @@ def render_topology_svg(
         chunks = [items[i : i + cap] for i in range(0, len(items), cap)]
         layer_rows[lyr] = chunks
         for ch in chunks:
-            w_needed = len(ch) * x_gap[lyr] + 240
+            w_needed = len(ch) * x_gap[lyr] + 380
             if w_needed > max_canvas_w:
                 max_canvas_w = w_needed
 
-    canvas_w = max(1520, min(4200, max_canvas_w))
-    margin_x = 125
+    canvas_w = max(1520, min(5200, max_canvas_w))
+    margin_x = 185
     cur_y = 148
     layer_bands: list[tuple[int, float, float]] = []
 
@@ -509,9 +510,9 @@ def render_topology_svg(
                 n["y"] = cur_y + 28
             cur_y += row_height[lyr]
         layer_bands.append((lyr, band_top, cur_y - 12))
-        cur_y += 30
+        cur_y += 40
 
-    canvas_h = max(780, int(cur_y + 120))
+    canvas_h = max(840, int(cur_y + 135))
 
     def _resolve_node(ref: str) -> dict[str, Any] | None:
         key = (ref or "").strip().lower()
@@ -676,12 +677,14 @@ def render_topology_svg(
             b_bg = pal["poe_bg"] if has_poe else pal["pill_bg"]
             b_bd = pal["poe_border"] if has_poe else pal["pill_border"]
             b_fg = pal["poe_fg"] if has_poe else pal["pill_fg"]
+            bx_r = max(42.0, min(canvas_w - 42.0 - badge_w, mid_x - badge_w / 2))
+            bx_t = bx_r + badge_w / 2
             parts.append(
-                f'<rect x="{mid_x - badge_w/2:.1f}" y="{lbl_y - 10:.1f}" width="{badge_w:.1f}" height="15" '
+                f'<rect x="{bx_r:.1f}" y="{lbl_y - 10:.1f}" width="{badge_w:.1f}" height="15" '
                 f'rx="4" fill="{b_bg}" stroke="{b_bd}" stroke-width="1"/>'
             )
             parts.append(
-                f'<text x="{mid_x:.1f}" y="{lbl_y + 1:.1f}" fill="{b_fg}" '
+                f'<text x="{bx_t:.1f}" y="{lbl_y + 1:.1f}" fill="{b_fg}" '
                 f'font-size="8.6" font-weight="700" text-anchor="middle">{_esc(badge_txt[:36])}</text>'
             )
 
@@ -736,8 +739,9 @@ def render_topology_svg(
 
             card_w = max(168, min(250, max(len(t) for t, *_ in lines_card) * 5.6 + 20))
             card_h = 10 + len(lines_card) * 12.5
-            cx = n["x"] - card_w / 2
+            cx = max(42.0, min(canvas_w - 42.0 - card_w, n["x"] - card_w / 2))
             cy = iy + n["h"] + 4
+            tx = cx + card_w / 2
             parts.append(
                 f'  <rect x="{cx:.1f}" y="{cy:.1f}" width="{card_w:.1f}" height="{card_h:.1f}" '
                 f'rx="6" fill="{pal["card_bg"]}" stroke="{pal["card_border"]}" stroke-width="1"/>'
@@ -745,7 +749,7 @@ def render_topology_svg(
             ty = cy + 13
             for txt_l, col_l, fs_l, fw_l in lines_card:
                 parts.append(
-                    f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{col_l}" font-size="{fs_l}" '
+                    f'  <text x="{tx:.1f}" y="{ty:.1f}" fill="{col_l}" font-size="{fs_l}" '
                     f'font-weight="{fw_l}" text-anchor="middle">{_esc(txt_l)}</text>'
                 )
                 ty += 12.5
@@ -772,7 +776,7 @@ def render_topology_svg(
         parts.append("</g>")
 
     # Legend bar
-    ly = canvas_h - 84
+    ly = canvas_h - 82
     parts.append(
         f'<rect x="32" y="{ly}" width="{canvas_w - 64}" height="60" rx="10" '
         f'fill="{pal["legend_bg"]}" stroke="{pal["legend_border"]}" stroke-width="1.2"/>'
@@ -805,6 +809,167 @@ def render_topology_svg(
     )
     parts.append("</svg>")
     return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# High-Resolution SVG Rasterization & Dedicated Topology PDF (Landscape A3)
+# ---------------------------------------------------------------------------
+def _parse_svg_dims(svg_text: str) -> tuple[float, float]:
+    m_vb = re.search(r'viewBox\s*=\s*"([^"]+)"', svg_text or "", re.I)
+    if m_vb:
+        nums = re.findall(r"[-+]?\d*\.?\d+", m_vb.group(1))
+        if len(nums) == 4:
+            w, h = float(nums[2]), float(nums[3])
+            if w > 0 and h > 0:
+                return w, h
+    m_w = re.search(r'\bwidth\s*=\s*"([\d.]+)', svg_text or "", re.I)
+    m_h = re.search(r'\bheight\s*=\s*"([\d.]+)', svg_text or "", re.I)
+    if m_w and m_h:
+        w, h = float(m_w.group(1)), float(m_h.group(1))
+        if w > 0 and h > 0:
+            return w, h
+    return 1600.0, 900.0
+
+
+def svg_to_png_bytes(svg_text: str, target_max_px: int = 3000) -> tuple[bytes, int, int]:
+    """Rasterize standalone SVG (including 3D isometric <use> defs) to crisp PNG bytes via resvg-py."""
+    import resvg_py
+    from PIL import Image
+
+    svg_w, svg_h = _parse_svg_dims(svg_text)
+    zoom = min(2.4, max(1.0, float(target_max_px) / max(svg_w, svg_h, 1.0)))
+    png_bytes = resvg_py.svg_to_bytes(svg_string=svg_text, zoom=zoom)
+    with Image.open(io.BytesIO(png_bytes)) as im:
+        img_w, img_h = im.size
+    return png_bytes, img_w, img_h
+
+
+def export_topology_pdf_bytes(
+    pages: list[dict[str, Any]],
+    organization: str = "Network Operations",
+    doc_title: str = "Network Topology Diagram",
+) -> bytes:
+    """Build a crisp, white-label Landscape A3 PDF containing 1 full uncropped topology per page."""
+    from PIL import Image
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A3, landscape
+    from reportlab.lib.units import mm
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas as rl_canvas
+
+    if not pages:
+        raise ValueError("No topology pages provided for PDF export.")
+
+    page_w, page_h = landscape(A3)
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=(page_w, page_h))
+    c.setTitle(doc_title)
+    c.setAuthor(organization)
+
+    navy = colors.HexColor("#002060")
+    banner_bg = colors.HexColor("#1E3A8A")
+    banner_bd = colors.HexColor("#60A5FA")
+    crimson = colors.HexColor("#B91C1C")
+    slate_line = colors.HexColor("#94A3B8")
+    frame_bd = colors.HexColor("#E2E8F0")
+    text_muted = colors.HexColor("#475569")
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    total = len(pages)
+    for idx, pg in enumerate(pages, start=1):
+        p_title = str(pg.get("title") or doc_title).strip()
+        footer_left = str(pg.get("footer_left") or f"{organization}  ·  {doc_title}").strip()
+
+        # White canvas background
+        c.setFillColor(colors.white)
+        c.rect(0, 0, page_w, page_h, fill=1, stroke=0)
+
+        # Top header strip (zero company logo)
+        header_center_y = page_h - 11.5 * mm
+        c.setFillColor(navy)
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(12 * mm, header_center_y - 3.5, organization[:44])
+
+        # Centered blue title banner matching enterprise topology sheets
+        banner_w = min(page_w * 0.56, max(240, len(p_title) * 7.6 + 56))
+        banner_h = 11.5 * mm
+        bx = (page_w - banner_w) / 2.0
+        by = header_center_y - banner_h / 2.0
+        c.setFillColor(banner_bg)
+        c.setStrokeColor(banner_bd)
+        c.setLineWidth(1.1)
+        c.roundRect(bx, by, banner_w, banner_h, 4, fill=1, stroke=1)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(page_w / 2.0, header_center_y - 4.0, p_title[:90])
+
+        c.setFillColor(text_muted)
+        c.setFont("Helvetica", 8.5)
+        c.drawRightString(page_w - 12 * mm, header_center_y - 3.0, now_str)
+
+        # Available full-bleed diagram frame
+        fx = 10 * mm
+        fy = 14 * mm
+        avail_w = page_w - 20 * mm
+        avail_h = page_h - 36 * mm
+        c.setStrokeColor(frame_bd)
+        c.setLineWidth(0.75)
+        c.roundRect(fx, fy, avail_w, avail_h, 4, fill=0, stroke=1)
+
+        img_bytes: bytes | None = None
+        img_w, img_h = 0, 0
+        if pg.get("svg"):
+            img_bytes, img_w, img_h = svg_to_png_bytes(str(pg["svg"]), target_max_px=3400)
+        elif pg.get("image_bytes"):
+            raw = pg["image_bytes"]
+            with Image.open(io.BytesIO(raw)) as im:
+                if im.mode not in ("RGB", "RGBA"):
+                    im = im.convert("RGBA")
+                img_w, img_h = im.size
+                out_io = io.BytesIO()
+                im.save(out_io, format="PNG")
+                img_bytes = out_io.getvalue()
+
+        if img_bytes and img_w > 0 and img_h > 0:
+            pad = 4 * mm
+            box_w = avail_w - 2 * pad
+            box_h = avail_h - 2 * pad
+            scale = min(box_w / float(img_w), box_h / float(img_h))
+            draw_w = img_w * scale
+            draw_h = img_h * scale
+            draw_x = fx + (avail_w - draw_w) / 2.0
+            draw_y = fy + (avail_h - draw_h) / 2.0
+            c.drawImage(
+                ImageReader(io.BytesIO(img_bytes)),
+                draw_x,
+                draw_y,
+                width=draw_w,
+                height=draw_h,
+                mask="auto",
+            )
+        else:
+            c.setFillColor(text_muted)
+            c.setFont("Helvetica", 11)
+            c.drawCentredString(page_w / 2.0, fy + avail_h / 2.0, "No topology image available.")
+
+        # Bottom footer strip + crimson page badge
+        c.setStrokeColor(slate_line)
+        c.setLineWidth(0.6)
+        c.line(12 * mm, 11.5 * mm, page_w - 36 * mm, 11.5 * mm)
+        c.setFillColor(text_muted)
+        c.setFont("Helvetica", 8)
+        c.drawString(12 * mm, 6.8 * mm, footer_left[:140])
+
+        c.setFillColor(crimson)
+        c.rect(page_w - 33 * mm, 4.5 * mm, 21 * mm, 8.2 * mm, fill=1, stroke=0)
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 8)
+        c.drawCentredString(page_w - 22.5 * mm, 7.1 * mm, f"{idx} / {total}")
+
+        c.showPage()
+
+    c.save()
+    return buf.getvalue()
 
 
 # ---------------------------------------------------------------------------

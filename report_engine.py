@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import html
+import io
 import json
 import re
 import shutil
@@ -24,9 +25,9 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from ssh_ops import poll_device_for_report
+from ssh_ops import discover_topology, poll_device_for_report
 from storage import REPORTS_DIR, ensure_dirs, get_site_meta, get_workspace_snapshot
-from topology_engine import render_topology_svg
+from topology_engine import export_topology_pdf_bytes, render_topology_svg, svg_to_png_bytes
 
 _LOCK = threading.RLock()
 META_FILE = REPORTS_DIR / "meta.json"
@@ -961,11 +962,25 @@ def _build_pdf_report(data: dict[str, Any], meta: dict[str, str], out_path: Path
     ))
     story.append(PageBreak())
 
-    # ---- CHAPTER 2: VECTOR TOPOLOGY ----
+    # ---- CHAPTER 2: 3D ISOMETRIC TOPOLOGY (Exact match to Topology Studio, uncropped) ----
     story.append(Paragraph("Chapter 2. Network Design — Topology Diagram", s_chap))
-    story.append(_make_topology_drawing(data["topo_nodes"], data["topo_links"], width=usable_w, height=380))
+    topo_flowable = None
+    topo_caption_mode = "3D Isometric Network Topology"
+    try:
+        from reportlab.platypus import Image as RLImage
+
+        png_bytes, img_w, img_h = svg_to_png_bytes(data["topo_svg"], target_max_px=2800)
+        max_w = usable_w
+        max_h = 415.0
+        scale = min(max_w / float(img_w), max_h / float(img_h))
+        topo_flowable = RLImage(io.BytesIO(png_bytes), width=img_w * scale, height=img_h * scale)
+        topo_flowable.hAlign = "CENTER"
+    except Exception:
+        topo_flowable = _make_topology_drawing(data["topo_nodes"], data["topo_links"], width=usable_w, height=380)
+        topo_caption_mode = "Vector Network Topology (fallback)"
+    story.append(topo_flowable)
     story.append(Spacer(1, 3 * mm))
-    story.append(Paragraph(f"Figure 1. Auto-generated Vector Network Topology — {_esc(data['scope_label'])} ({data['node_count']} nodes, {data['link_count']} links). Auto-classified via CDP/LLDP/MNDP + MAC OUI Vendor + PoE telemetry.", s_note))
+    story.append(Paragraph(f"Figure 1. {topo_caption_mode} — {_esc(data['scope_label'])} ({data['node_count']} nodes, {data['link_count']} links). Auto-classified via CDP/LLDP/MNDP + MAC OUI Vendor + PoE telemetry. (See standalone Landscape A3 Topology PDF for full zoomable sheet.)", s_note))
     story.append(PageBreak())
 
     # ---- CHAPTER 2.1 NEIGHBORS & 2.2 PORTS ----
@@ -1134,7 +1149,7 @@ def _build_report_html(data: dict[str, Any], meta: dict[str, str]) -> str:
   tr:nth-child(even) td {{ background: #{ZEBRA}; }}
   .mono {{ font-family: Consolas, monospace; font-size: 11px; }}
   .topo-box {{ border: 1px solid #CBD5E1; border-radius: 6px; padding: 8px; overflow-x: auto; background: #FFF; }}
-  .topo-box svg {{ max-width: 100%; height: auto; }}
+  .topo-box svg {{ width: 100%; height: auto; display: block; }}
   .badge.poe {{ background: #{POE_BG}; color: #{POE_FG}; border: 1px solid #F59E0B; padding: 1px 6px; border-radius: 4px; font-weight: 700; font-size: 11px; }}
   .meta {{ color: #475569; font-size: 13px; margin-bottom: 16px; }}
 </style></head><body><div class="wrap">
@@ -1187,8 +1202,8 @@ def list_reports() -> list[dict[str, Any]]:
 def get_report_file(report_id: str, fmt: str) -> tuple[Path, str, str]:
     rid = (report_id or "").strip()
     ext = (fmt or "xlsx").strip().lower()
-    if ext not in ("xlsx", "pdf", "html"):
-        raise ValueError("Format must be xlsx, pdf, or html.")
+    if ext not in ("xlsx", "pdf", "html", "topo_pdf"):
+        raise ValueError("Format must be xlsx, pdf, topo_pdf, or html.")
     with _LOCK:
         rec = next((i for i in _load_meta() if i.get("id") == rid), None)
     if not rec:
@@ -1202,6 +1217,7 @@ def get_report_file(report_id: str, fmt: str) -> tuple[Path, str, str]:
     ctype = {
         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "pdf": "application/pdf",
+        "topo_pdf": "application/pdf",
         "html": "text/html; charset=utf-8",
     }[ext]
     return target, ctype, fname
@@ -1261,21 +1277,46 @@ def generate_report(
     xlsx_name = f"{base_name}.xlsx"
     html_name = f"{base_name}.html"
     pdf_name = f"{base_name}.pdf"
+    topo_pdf_name = f"Topology_{data['scope_slug']}.pdf"
 
     _build_excel_report(data, meta, rdir / xlsx_name)
     (rdir / html_name).write_text(_build_report_html(data, meta), encoding="utf-8")
     pdf_ok, pdf_err = _build_pdf_report(data, meta, rdir / pdf_name)
 
+    topo_pdf_ok = False
+    topo_pdf_err = ""
+    try:
+        t_bytes = export_topology_pdf_bytes(
+            [
+                {
+                    "title": f"{data['scope_label']} — Network Topology",
+                    "svg": data["topo_svg"],
+                    "footer_left": f"{meta['organization']}  ·  {data['scope_label']}  ·  {data['node_count']} nodes, {data['link_count']} links",
+                }
+            ],
+            organization=meta["organization"],
+            doc_title=meta["project_title"],
+        )
+        (rdir / topo_pdf_name).write_bytes(t_bytes)
+        topo_pdf_ok = True
+    except Exception as e:
+        topo_pdf_err = str(e)
+
     warnings = list(data["warnings"])
     if not pdf_ok:
         warnings.append(f"PDF export unavailable: {pdf_err}")
+    if not topo_pdf_ok:
+        warnings.append(f"Topology PDF unavailable: {topo_pdf_err}")
 
     files = {"xlsx": xlsx_name, "html": html_name}
     if pdf_ok:
         files["pdf"] = pdf_name
+    if topo_pdf_ok:
+        files["topo_pdf"] = topo_pdf_name
 
     rec = {
         "id": rid,
+        "report_type": "full",
         "title": f"{meta['project_title']} — {data['scope_label']}",
         "scope_label": data["scope_label"],
         "site_code": data["site_code"],
@@ -1287,13 +1328,186 @@ def generate_report(
         "vlan_count": len(data["vlan_rows"]),
         "endpoint_count": len(data["endpoint_rows"]),
         "finding_count": len(data["findings"]),
+        "page_count": 1 if topo_pdf_ok else 0,
         "has_xlsx": True,
         "has_pdf": pdf_ok,
+        "has_topo_pdf": topo_pdf_ok,
         "has_html": True,
         "files": files,
         "xlsx_url": f"/api/reports/download?id={rid}&fmt=xlsx",
         "pdf_url": f"/api/reports/download?id={rid}&fmt=pdf" if pdf_ok else "",
+        "topo_pdf_url": f"/api/reports/download?id={rid}&fmt=topo_pdf" if topo_pdf_ok else "",
         "html_url": f"/api/reports/download?id={rid}&fmt=html",
+        "warnings": warnings,
+    }
+    with _LOCK:
+        items = _load_meta()
+        items.insert(0, rec)
+        _save_meta(items)
+    return rec
+
+
+def generate_topology_pdf_report(
+    site_code: str = "",
+    ips: list[str] | None = None,
+    mode: str = "live",
+    organization: str = "",
+    project_title: str = "",
+    author: str = "",
+    doc_version: str = "1.0",
+    include_aps: bool = True,
+    include_endpoints: bool = True,
+    theme: str = "light",
+    creds: dict[str, Any] | None = None,
+    profile_id: str | None = None,
+) -> dict[str, Any]:
+    """Generate a standalone Landscape A3 Topology PDF (single device, single site, or All-Sites multi-page book)."""
+    ensure_dirs()
+    org = (organization or "Network Operations").strip()
+    title = (project_title or "Network Topology Diagram").strip()
+    sc = (site_code or "").strip().upper()
+    selected_ips = [x.strip() for x in (ips or []) if x and x.strip()]
+
+    ws = get_workspace_snapshot()
+    pages: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    total_nodes = 0
+    total_links = 0
+    dev_count = 0
+
+    if not sc and not selected_ips:
+        # Case A: All-Sites Multi-Page Topology Book (1 full landscape A3 page per site)
+        sites_with_devs = [
+            s
+            for s in ws.get("sites", [])
+            if any(d.get("site_code", "").upper() == s.get("code", "").upper() for d in ws.get("devices", []))
+        ]
+        if sites_with_devs:
+            for s in sites_with_devs:
+                s_code = s["code"]
+                s_name = s.get("name") or s_code
+                s_devs = [d for d in ws.get("devices", []) if d.get("site_code", "").upper() == s_code.upper()]
+                try:
+                    res = discover_topology(
+                        site_code=s_code,
+                        title=f"{s_name} ({s_code})",
+                        mode=mode,
+                        theme=theme,
+                        include_aps=include_aps,
+                        include_endpoints=include_endpoints,
+                        save=False,
+                        creds=creds,
+                        profile_id=profile_id,
+                    )
+                    pages.append(
+                        {
+                            "title": f"{s_name} ({s_code})",
+                            "svg": res["svg"],
+                            "footer_left": f"{org}  ·  {s_code} ({s_name})  ·  {res['node_count']} nodes, {res['link_count']} links",
+                        }
+                    )
+                    total_nodes += res["node_count"]
+                    total_links += res["link_count"]
+                    dev_count += len(s_devs)
+                    warnings.extend(res.get("warnings") or [])
+                except Exception as e:
+                    warnings.append(f"{s_code}: {e}")
+        else:
+            res = discover_topology(
+                mode=mode,
+                theme=theme,
+                include_aps=include_aps,
+                include_endpoints=include_endpoints,
+                save=False,
+                creds=creds,
+                profile_id=profile_id,
+            )
+            pages.append(
+                {
+                    "title": title,
+                    "svg": res["svg"],
+                    "footer_left": f"{org}  ·  All Devices  ·  {res['node_count']} nodes, {res['link_count']} links",
+                }
+            )
+            total_nodes = res["node_count"]
+            total_links = res["link_count"]
+            dev_count = len(ws.get("devices", []))
+            warnings.extend(res.get("warnings") or [])
+        scope_label = f"All Sites ({len(pages)} pages)"
+        scope_slug = "All_Sites"
+    else:
+        # Case B: Single Site or Single Device / IPs
+        res = discover_topology(
+            ips=selected_ips or None,
+            site_code=sc,
+            mode=mode,
+            theme=theme,
+            include_aps=include_aps,
+            include_endpoints=include_endpoints,
+            save=False,
+            creds=creds,
+            profile_id=profile_id,
+        )
+        if selected_ips and len(selected_ips) == 1:
+            dev = next((d for d in ws.get("devices", []) if d.get("ip") == selected_ips[0]), None)
+            hn = (dev or {}).get("hostname") or selected_ips[0]
+            scope_label = f"{hn} ({selected_ips[0]})"
+            scope_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", hn).strip("_") or "Device"
+            dev_count = 1
+        elif sc:
+            smeta = get_site_meta(sc)
+            scope_label = f"{smeta.get('name', sc)} ({sc})"
+            scope_slug = re.sub(r"[^A-Za-z0-9_-]+", "_", f"{sc}_{smeta.get('name', '')}").strip("_") or sc
+            dev_count = sum(1 for d in ws.get("devices", []) if d.get("site_code", "").upper() == sc)
+        else:
+            scope_label = f"{len(selected_ips)} Device(s)"
+            scope_slug = "Selected_Devices"
+            dev_count = len(selected_ips)
+        pages.append(
+            {
+                "title": res["title"],
+                "svg": res["svg"],
+                "footer_left": f"{org}  ·  {scope_label}  ·  {res['node_count']} nodes, {res['link_count']} links",
+            }
+        )
+        total_nodes = res["node_count"]
+        total_links = res["link_count"]
+        warnings.extend(res.get("warnings") or [])
+
+    if not pages:
+        raise ValueError("No topology pages could be generated for the selected scope.")
+
+    pdf_bytes = export_topology_pdf_bytes(pages, organization=org, doc_title=title)
+    rid = f"topo_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:5]}"
+    rdir = REPORTS_DIR / rid
+    rdir.mkdir(parents=True, exist_ok=True)
+    pdf_name = f"Network_Topology_{scope_slug}.pdf"
+    (rdir / pdf_name).write_bytes(pdf_bytes)
+
+    rec = {
+        "id": rid,
+        "report_type": "topology",
+        "title": f"{title} — {scope_label}",
+        "scope_label": scope_label,
+        "site_code": sc,
+        "mode": mode,
+        "organization": org,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "device_count": dev_count,
+        "port_count": total_links,
+        "vlan_count": 0,
+        "endpoint_count": total_nodes,
+        "finding_count": 0,
+        "page_count": len(pages),
+        "has_xlsx": False,
+        "has_pdf": True,
+        "has_topo_pdf": True,
+        "has_html": False,
+        "files": {"pdf": pdf_name, "topo_pdf": pdf_name},
+        "xlsx_url": "",
+        "pdf_url": f"/api/reports/download?id={rid}&fmt=pdf",
+        "topo_pdf_url": f"/api/reports/download?id={rid}&fmt=topo_pdf",
+        "html_url": "",
         "warnings": warnings,
     }
     with _LOCK:
