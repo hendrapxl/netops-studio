@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import traceback
 import urllib.request
@@ -65,9 +66,42 @@ from topology_engine import (
 )
 
 STATIC_DIR = APP_DIR / "static"
+VERSION_FILE = APP_DIR / "version.json"
 REPO_URL = "https://github.com/hendrapxl/netops-studio"
 REPO_API_COMMITS = "https://api.github.com/repos/hendrapxl/netops-studio/commits/main"
+REPO_RAW_VERSION = "https://raw.githubusercontent.com/hendrapxl/netops-studio/main/version.json"
 _UPDATE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+
+
+def _find_git_bin() -> str | None:
+    git_bin = shutil.which("git")
+    if git_bin:
+        return git_bin
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    if local_app:
+        cand = os.path.join(local_app, "Programs", "MinGit", "cmd", "git.exe")
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _read_local_version() -> dict[str, str]:
+    if not VERSION_FILE.is_file():
+        return {"version": "0.0.0", "released_at": "", "notes": ""}
+    try:
+        d = json.loads(VERSION_FILE.read_text(encoding="utf-8"))
+        return {
+            "version": str(d.get("version") or "0.0.0").strip(),
+            "released_at": str(d.get("released_at") or "").strip(),
+            "notes": str(d.get("notes") or "").strip(),
+        }
+    except Exception:
+        return {"version": "0.0.0", "released_at": "", "notes": ""}
+
+
+def _ver_tuple(v: str) -> tuple[int, ...]:
+    parts = re.findall(r"\d+", str(v or ""))
+    return tuple(int(p) for p in parts[:4]) if parts else (0,)
 
 
 def _check_github_update(force: bool = False) -> dict[str, Any]:
@@ -75,75 +109,131 @@ def _check_github_update(force: bool = False) -> dict[str, Any]:
     if not force and _UPDATE_CACHE["data"] is not None and (now - _UPDATE_CACHE["ts"]) < 600:
         return _UPDATE_CACHE["data"]
 
+    local_meta = _read_local_version()
+    local_ver = local_meta["version"]
+    git_bin = _find_git_bin()
+    has_git_repo = bool(git_bin and (APP_DIR / ".git").exists())
+
     local_sha = ""
-    try:
-        git_bin = shutil.which("git")
-        if not git_bin:
-            local_app = os.environ.get("LOCALAPPDATA", "")
-            cand = os.path.join(local_app, "Programs", "MinGit", "cmd", "git.exe")
-            if local_app and os.path.isfile(cand):
-                git_bin = cand
-        if not git_bin:
-            raise FileNotFoundError("git not found")
-        local_sha = subprocess.check_output(
-            [git_bin, "-C", str(APP_DIR), "rev-parse", "HEAD"],
-            text=True,
-            timeout=3,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except Exception:
-        res = {
-            "checked": False,
-            "offline": False,
-            "update_available": False,
-            "local_sha": "",
-            "remote_sha": "",
-            "remote_message": "",
-            "remote_date": "",
-            "repo_url": REPO_URL,
-        }
-        _UPDATE_CACHE.update({"ts": now, "data": res})
-        return res
+    if has_git_repo and git_bin:
+        try:
+            local_sha = subprocess.check_output(
+                [git_bin, "-C", str(APP_DIR), "rev-parse", "HEAD"],
+                text=True,
+                timeout=3,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+        except Exception:
+            local_sha = ""
 
+    remote_ver = ""
+    remote_notes = ""
+    remote_date = ""
+    remote_sha = ""
+    remote_msg = ""
+    checked_any = False
+
+    # 1. Check public version.json (works for BOTH git clone AND ZIP downloaders)
     try:
-        req = urllib.request.Request(
-            REPO_API_COMMITS,
-            headers={
-                "User-Agent": "NetOps-Studio",
-                "Accept": "application/vnd.github+json",
-            },
+        req_v = urllib.request.Request(
+            f"{REPO_RAW_VERSION}?t={int(now)}",
+            headers={"User-Agent": "NetOps-Studio", "Cache-Control": "no-cache"},
         )
-        with urllib.request.urlopen(req, timeout=3.5) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        remote_sha = str(payload.get("sha") or "").strip()
-        commit_info = payload.get("commit") or {}
-        msg = str(commit_info.get("message") or "").splitlines()[0].strip()[:120]
-        rdate = str((commit_info.get("committer") or {}).get("date") or "")[:10]
-        update_available = bool(remote_sha and local_sha and remote_sha != local_sha)
-        res = {
-            "checked": True,
-            "offline": False,
-            "update_available": update_available,
-            "local_sha": local_sha[:7],
-            "remote_sha": remote_sha[:7],
-            "remote_message": msg,
-            "remote_date": rdate,
-            "repo_url": REPO_URL,
-        }
+        with urllib.request.urlopen(req_v, timeout=3.5) as resp:
+            vj = json.loads(resp.read().decode("utf-8"))
+        remote_ver = str(vj.get("version") or "").strip()
+        remote_notes = str(vj.get("notes") or "").strip()
+        remote_date = str(vj.get("released_at") or "").strip()
+        checked_any = True
     except Exception:
-        res = {
-            "checked": False,
-            "offline": True,
-            "update_available": False,
-            "local_sha": local_sha[:7],
-            "remote_sha": "",
-            "remote_message": "",
-            "remote_date": "",
-            "repo_url": REPO_URL,
-        }
+        pass
 
+    # 2. Check latest commit SHA (when local .git is present)
+    if local_sha:
+        try:
+            req_c = urllib.request.Request(
+                REPO_API_COMMITS,
+                headers={"User-Agent": "NetOps-Studio", "Accept": "application/vnd.github+json"},
+            )
+            with urllib.request.urlopen(req_c, timeout=3.5) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            remote_sha = str(payload.get("sha") or "").strip()
+            commit_info = payload.get("commit") or {}
+            remote_msg = str(commit_info.get("message") or "").splitlines()[0].strip()[:140]
+            if not remote_date:
+                remote_date = str((commit_info.get("committer") or {}).get("date") or "")[:10]
+            checked_any = True
+        except Exception:
+            pass
+
+    ver_newer = bool(remote_ver and _ver_tuple(remote_ver) > _ver_tuple(local_ver))
+    sha_diff = bool(remote_sha and local_sha and remote_sha != local_sha)
+    update_available = ver_newer or sha_diff
+
+    res = {
+        "checked": checked_any,
+        "offline": not checked_any,
+        "update_available": update_available,
+        "can_self_update": has_git_repo,
+        "local_version": local_ver,
+        "remote_version": remote_ver or local_ver,
+        "local_sha": local_sha[:7],
+        "remote_sha": remote_sha[:7],
+        "remote_message": remote_notes if ver_newer and remote_notes else (remote_msg or remote_notes),
+        "remote_date": remote_date,
+        "repo_url": REPO_URL,
+    }
     _UPDATE_CACHE.update({"ts": now, "data": res})
     return res
+
+
+def _apply_github_update() -> dict[str, Any]:
+    git_bin = _find_git_bin()
+    if not git_bin or not (APP_DIR / ".git").exists():
+        return {
+            "ok": False,
+            "updated": False,
+            "message": "Folder ini bukan hasil git clone. Silakan download ZIP terbaru dari GitHub lalu timpa file kode (jangan hapus folder data/).",
+            "repo_url": REPO_URL,
+        }
+    try:
+        git_out = subprocess.check_output(
+            [git_bin, "-C", str(APP_DIR), "pull", "--ff-only", "origin", "main"],
+            text=True,
+            timeout=45,
+            stderr=subprocess.STDOUT,
+        ).strip()
+    except subprocess.CalledProcessError as e:
+        return {
+            "ok": False,
+            "updated": False,
+            "git_output": (e.output or str(e)).strip(),
+            "message": "git pull gagal. Pastikan ada koneksi internet dan tidak ada konflik edit lokal.",
+            "repo_url": REPO_URL,
+        }
+    except Exception as e:
+        return {"ok": False, "updated": False, "message": str(e), "repo_url": REPO_URL}
+
+    pip_out = ""
+    try:
+        req_file = str(APP_DIR / "requirements.txt")
+        pip_out = subprocess.check_output(
+            [sys.executable, "-m", "pip", "install", "-r", req_file],
+            text=True,
+            timeout=120,
+            stderr=subprocess.STDOUT,
+        ).strip()
+    except Exception as e:
+        pip_out = f"Warning pip install: {e}"
+
+    _UPDATE_CACHE.update({"ts": 0.0, "data": None})
+    return {
+        "ok": True,
+        "updated": "already up to date" not in git_out.lower(),
+        "git_output": git_out[-1200:],
+        "pip_output": pip_out[-800:],
+        "message": "Update selesai! Folder data/ tetap aman. Restart aplikasi (stop.ps1 lalu start.bat / ./start.sh) untuk memuat versi terbaru.",
+    }
 
 
 class NetOpsHandler(BaseHTTPRequestHandler):
@@ -317,6 +407,9 @@ class NetOpsHandler(BaseHTTPRequestHandler):
 
         try:
             body = self._read_json()
+
+            if path == "/api/update-apply":
+                return self._send_json(_apply_github_update())
 
             if path == "/api/sites":
                 return self._send_json(upsert_site(body))

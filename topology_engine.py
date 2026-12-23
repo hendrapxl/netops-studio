@@ -331,6 +331,62 @@ def _esc(val: Any) -> str:
     return html.escape(str(val or ""), quote=True)
 
 
+def _port_sort_key(port_str: str) -> tuple[Any, ...]:
+    toks = re.split(r"(\d+)", str(port_str or "").lower())
+    return tuple((0, int(t)) if t.isdigit() else (1, t) for t in toks if t)
+
+
+def _is_mac_like(s: str) -> bool:
+    t = str(s or "").strip().lower()
+    if not t:
+        return False
+    if re.fullmatch(r"[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}", t):
+        return True
+    if re.fullmatch(r"([0-9a-f]{2}[:\-]){5}[0-9a-f]{2}", t):
+        return True
+    return bool(re.fullmatch(r"[0-9a-f]{12}", t))
+
+
+def _boxes_overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float], pad: float = 4.0) -> bool:
+    return not (a[2] + pad <= b[0] or a[0] >= b[2] + pad or a[3] + pad <= b[1] or a[1] >= b[3] + pad)
+
+
+def _place_badge(
+    cx: float,
+    cy: float,
+    bw: float,
+    bh: float,
+    occupied: list[tuple[float, float, float, float]],
+    canvas_w: float,
+    canvas_h: float,
+    max_y: float | None = None,
+) -> tuple[float, float]:
+    """Find a non-overlapping rectangle center near (cx, cy) with 4px clearance."""
+    min_x = 42.0 + bw / 2.0
+    max_x = max(min_x, canvas_w - 42.0 - bw / 2.0)
+    min_y = 98.0 + bh / 2.0
+    lim_y = (max_y if max_y is not None else canvas_h - 92.0) - bh / 2.0
+    clamp = lambda x, y: (max(min_x, min(max_x, x)), max(min_y, min(lim_y, y)))
+
+    candidates: list[tuple[float, float]] = [(0, 0)]
+    for dy in (18, -18, 36, -36, 54, -54, 72, -72):
+        candidates.append((0, dy))
+    for step_x in (42, -42, 84, -84, 126, -126, 168, -168):
+        for dy in (0, 18, -18, 36, -36):
+            candidates.append((step_x, dy))
+
+    for dx, dy in candidates:
+        tx, ty = clamp(cx + dx, cy + dy)
+        box = (tx - bw / 2.0, ty - bh / 2.0, tx + bw / 2.0, ty + bh / 2.0)
+        if not any(_boxes_overlap(box, ob, pad=4.0) for ob in occupied):
+            occupied.append(box)
+            return tx, ty
+
+    tx, ty = clamp(cx, cy)
+    occupied.append((tx - bw / 2.0, ty - bh / 2.0, tx + bw / 2.0, ty + bh / 2.0))
+    return tx, ty
+
+
 def render_topology_svg(
     title: str,
     nodes: list[dict[str, Any]],
@@ -459,61 +515,6 @@ def render_topology_svg(
             }
         )
 
-    layers: dict[int, list[dict[str, Any]]] = {i: [] for i in range(5)}
-    for n in norm_nodes:
-        layers[n["layer"]].append(n)
-
-    max_per_row = {0: 8, 1: 6, 2: 5, 3: 6, 4: 10}
-    x_gap = {0: 215, 1: 280, 2: 290, 3: 285, 4: 185}
-    row_height = {0: 165, 1: 195, 2: 235, 3: 235, 4: 180}
-
-    layer_rows: dict[int, list[list[dict[str, Any]]]] = {}
-    max_canvas_w = 1520
-    for lyr in range(5):
-        items = layers[lyr]
-        if not items:
-            continue
-        cap = max_per_row[lyr]
-        chunks = [items[i : i + cap] for i in range(0, len(items), cap)]
-        layer_rows[lyr] = chunks
-        for ch in chunks:
-            w_needed = len(ch) * x_gap[lyr] + 380
-            if w_needed > max_canvas_w:
-                max_canvas_w = w_needed
-
-    canvas_w = max(1520, min(5200, max_canvas_w))
-    margin_x = 185
-    cur_y = 148
-    layer_bands: list[tuple[int, float, float]] = []
-
-    layer_names = {
-        0: "WAN / ISP LAYER",
-        1: "EDGE / ROUTER / SD-WAN / SECURITY",
-        2: "CORE LAYER",
-        3: "DISTRIBUTION / ACCESS SWITCH LAYER",
-        4: "WIRELESS AP / CCTV / PC / ENDPOINTS",
-    }
-
-    for lyr in range(5):
-        chunks = layer_rows.get(lyr)
-        if not chunks:
-            continue
-        band_top = cur_y - 36
-        for ch in chunks:
-            count = len(ch)
-            usable_w = canvas_w - 2 * margin_x
-            step = min(x_gap[lyr], usable_w / max(count, 1)) if count > 1 else 0
-            total_row_w = step * (count - 1)
-            start_x = canvas_w / 2.0 - total_row_w / 2.0
-            for c_idx, n in enumerate(ch):
-                n["x"] = start_x + c_idx * step
-                n["y"] = cur_y + 28
-            cur_y += row_height[lyr]
-        layer_bands.append((lyr, band_top, cur_y - 12))
-        cur_y += 40
-
-    canvas_h = max(840, int(cur_y + 135))
-
     def _resolve_node(ref: str) -> dict[str, Any] | None:
         key = (ref or "").strip().lower()
         if key in node_by_key:
@@ -523,9 +524,11 @@ def render_topology_svg(
             return node_by_key[short]
         return None
 
+    # Resolve & deduplicate links BEFORE layout so Layer-4 endpoints sort cleanly by (parent, port)
     valid_links: list[dict[str, Any]] = []
     seen_edges: set[tuple[str, str, str, str]] = set()
     poe_link_count = 0
+    parent_info: dict[str, tuple[str, str]] = {}
     for lk in links:
         a = _resolve_node(lk.get("from") or lk.get("device_a") or "")
         b = _resolve_node(lk.get("to") or lk.get("device_b") or "")
@@ -558,6 +561,124 @@ def render_topology_svg(
                 "poe_watts": poe_w if has_poe else "",
             }
         )
+        if b["layer"] == 4 and a["layer"] < 4:
+            parent_info.setdefault(b["id"], (a["hostname"], pa))
+        elif a["layer"] == 4 and b["layer"] < 4:
+            parent_info.setdefault(a["id"], (b["hostname"], pb))
+
+    # Group nodes into 5 layers; sort endpoints cleanly by (parent_switch, natural_port, hostname)
+    layers: dict[int, list[dict[str, Any]]] = {i: [] for i in range(5)}
+    for n in norm_nodes:
+        layers[n["layer"]].append(n)
+    layers[4].sort(
+        key=lambda n: (
+            parent_info.get(n["id"], ("zzz", ""))[0].lower(),
+            _port_sort_key(parent_info.get(n["id"], ("zzz", ""))[1]),
+            n["hostname"].lower(),
+        )
+    )
+
+    max_per_row = {0: 8, 1: 6, 2: 5, 3: 6, 4: 10}
+    x_gap = {0: 220, 1: 280, 2: 300, 3: 295, 4: 205}
+    row_height = {0: 170, 1: 205, 2: 245, 3: 255, 4: 220}
+
+    layer_rows: dict[int, list[list[dict[str, Any]]]] = {}
+    max_canvas_w = 1520
+    for lyr in range(5):
+        items = layers[lyr]
+        if not items:
+            continue
+        cap = max_per_row[lyr]
+        chunks = [items[i : i + cap] for i in range(0, len(items), cap)]
+        layer_rows[lyr] = chunks
+        for ch in chunks:
+            w_needed = len(ch) * x_gap[lyr] + 400
+            if w_needed > max_canvas_w:
+                max_canvas_w = w_needed
+
+    canvas_w = max(1520, min(5600, max_canvas_w))
+    margin_x = 190
+    cur_y = 148
+    layer_bands: list[tuple[int, float, float]] = []
+    band_top_map: dict[int, float] = {}
+
+    layer_names = {
+        0: "WAN / ISP LAYER",
+        1: "EDGE / ROUTER / SD-WAN / SECURITY",
+        2: "CORE LAYER",
+        3: "DISTRIBUTION / ACCESS SWITCH LAYER",
+        4: "WIRELESS AP / CCTV / PC / ENDPOINTS",
+    }
+
+    for lyr in range(5):
+        chunks = layer_rows.get(lyr)
+        if not chunks:
+            continue
+        band_top = cur_y - 36
+        band_top_map[lyr] = band_top
+        for r_idx, ch in enumerate(chunks):
+            count = len(ch)
+            usable_w = canvas_w - 2 * margin_x
+            step = min(x_gap[lyr], usable_w / max(count, 1)) if count > 1 else 0
+            total_row_w = step * (count - 1)
+            start_x = canvas_w / 2.0 - total_row_w / 2.0
+            for c_idx, n in enumerate(ch):
+                n["x"] = start_x + c_idx * step
+                n["y"] = cur_y + (56 if lyr == 4 else 28)
+                n["row_idx"] = r_idx
+                n["band_top"] = band_top
+            cur_y += row_height[lyr]
+        layer_bands.append((lyr, band_top, cur_y - 12))
+        cur_y += 46
+
+    canvas_h = max(860, int(cur_y + 135))
+    ly = canvas_h - 82
+
+    # Pre-compute exact node card/label boxes for badge collision avoidance
+    occupied_boxes: list[tuple[float, float, float, float]] = []
+    node_card_meta: dict[str, dict[str, Any]] = {}
+    for n in norm_nodes:
+        ix = n["x"] - n["w"] / 2.0
+        iy = n["y"] - n["h"] / 2.0
+        is_endpoint = n["icon"] in ENDPOINT_ICONS
+        has_card = (not is_endpoint) and bool(n["model"] or n["ios"] or n["sn"] or n["poe_summary"] or n["ports_summary"])
+        if has_card:
+            lines_card: list[tuple[str, str, str, str]] = []
+            lines_card.append((n["hostname"][:28], pal["label_fg"], "11", "700"))
+            if n["ip"]:
+                lines_card.append((n["ip"], pal["meta_fg"], "9.8", "600"))
+            hw_line = " | ".join(x for x in (n["model"][:20], n["ios"][:16]) if x)
+            if hw_line:
+                lines_card.append((hw_line, pal["muted_fg"], "8.8", "500"))
+            if n["sn"]:
+                lines_card.append((f"S/N: {n['sn'][:22]}", pal["muted_fg"], "8.5", "400"))
+            stat_line = " · ".join(x for x in (n["ports_summary"], n["poe_summary"]) if x)
+            if stat_line:
+                stat_col = pal["poe_fg"] if "W" in stat_line else pal["meta_fg"]
+                lines_card.append((stat_line[:36], stat_col, "8.6", "700"))
+            card_w = max(168, min(250, max(len(t) for t, *_ in lines_card) * 5.6 + 20))
+            card_h = 10 + len(lines_card) * 12.5
+            cx = max(42.0, min(canvas_w - 42.0 - card_w, n["x"] - card_w / 2.0))
+            cy = iy + n["h"] + 4
+            bot_y = cy + card_h
+            bx0 = min(ix, cx)
+            bx1 = max(ix + n["w"], cx + card_w)
+            node_card_meta[n["id"]] = {
+                "has_card": True,
+                "lines_card": lines_card,
+                "card_w": card_w,
+                "card_h": card_h,
+                "cx": cx,
+                "cy": cy,
+                "bot_y": bot_y,
+            }
+            occupied_boxes.append((bx0 - 4, iy - 4, bx1 + 4, bot_y + 4))
+        else:
+            lbl_h = 13 + (12.5 if (n["ip"] or n["mac"]) else 0) + (11.5 if (n["vendor"] or n["model"]) else 0) + 6
+            bot_y = iy + n["h"] + lbl_h
+            lbl_hw = 78.0
+            node_card_meta[n["id"]] = {"has_card": False, "bot_y": bot_y}
+            occupied_boxes.append((n["x"] - lbl_hw, iy - 4, n["x"] + lbl_hw, bot_y + 4))
 
     ts = datetime.now().strftime("%Y-%m-%d %H:%M")
     parts: list[str] = [
@@ -603,98 +724,174 @@ def render_topology_svg(
         f'font-weight="500" text-anchor="middle">{_esc(sub_line)}</text>'
     )
 
-    # Links behind nodes
-    for idx, lk in enumerate(valid_links):
-        a, b = lk["a"], lk["b"]
-        cat = lk["category"].lower()
-        has_poe = bool(lk["poe_watts"])
+    # Split into 3 ordered SVG layers: links -> nodes -> badges (no wire ever crosses text!)
+    link_elems: list[str] = []
+    badge_elems: list[str] = []
+
+    def _link_style(a: dict[str, Any], b: dict[str, Any], cat: str, has_poe: bool) -> tuple[str, float, str]:
         if has_poe:
-            color = pal["link_poe"]
-            sw = 2.2
-            dash = ""
-        elif "wan" in cat or "isp" in cat or a["icon"] == "isp-modem" or b["icon"] == "isp-modem":
-            color = pal["link_wan"]
-            sw = 2.2
-            dash = ' stroke-dasharray="6,4"'
-        elif a["icon"] == "sw-core" or b["icon"] == "sw-core":
-            color = pal["link_core"]
-            sw = 2.4
-            dash = ""
-        elif a["icon"] in ENDPOINT_ICONS or b["icon"] in ENDPOINT_ICONS:
-            color = pal["link_ap"]
-            sw = 1.6
-            dash = ""
-        else:
-            color = pal["link_access"]
-            sw = 1.8
-            dash = ""
+            return pal["link_poe"], 2.1, ""
+        if "wan" in cat or "isp" in cat or a["icon"] == "isp-modem" or b["icon"] == "isp-modem":
+            return pal["link_wan"], 2.2, ' stroke-dasharray="6,4"'
+        if a["icon"] == "sw-core" or b["icon"] == "sw-core":
+            return pal["link_core"], 2.4, ""
+        if a["icon"] in ENDPOINT_ICONS or b["icon"] in ENDPOINT_ICONS:
+            return pal["link_ap"], 1.6, ""
+        return pal["link_access"], 1.8, ""
 
-        # Start slightly below switch info cards so lines never slice text
-        a_is_card = a["icon"] not in ENDPOINT_ICONS and bool(a["model"] or a["ios"] or a["sn"] or a["poe_summary"])
-        b_is_card = b["icon"] not in ENDPOINT_ICONS and bool(b["model"] or b["ios"] or b["sn"] or b["poe_summary"])
-        a_bot_off = a["h"] * 0.45 + (52 if a_is_card else 12)
-        b_bot_off = b["h"] * 0.45 + (52 if b_is_card else 12)
-
-        if a["layer"] > b["layer"]:
-            x1, y1 = a["x"], a["y"] - a["h"] * 0.35
-            x2, y2 = b["x"], b["y"] + b_bot_off
-        elif a["layer"] == b["layer"]:
-            x1, y1 = a["x"], a["y"] + 8
-            x2, y2 = b["x"], b["y"] + 8
-            mid_y = y1 - 38 - (idx % 3) * 14
-            path_d = f"M {x1:.1f},{y1:.1f} L {x1:.1f},{mid_y:.1f} L {x2:.1f},{mid_y:.1f} L {x2:.1f},{y2:.1f}"
-            mid_x = (x1 + x2) / 2
-            lbl_y = mid_y - 4
-        else:
-            x1, y1 = a["x"], a["y"] + a_bot_off
-            x2, y2 = b["x"], b["y"] - b["h"] * 0.35
-
-        if a["layer"] != b["layer"]:
-            mid_y = y1 + (y2 - y1) * (0.44 + (idx % 4) * 0.05)
-            path_d = f"M {x1:.1f},{y1:.1f} L {x1:.1f},{mid_y:.1f} L {x2:.1f},{mid_y:.1f} L {x2:.1f},{y2:.1f}"
-            mid_x = (x1 + x2) / 2
-            lbl_y = mid_y - 4
-
-        parts.append(
-            f'<path d="{path_d}" fill="none" stroke="{color}" stroke-width="{sw}" '
-            f'stroke-linejoin="round" stroke-linecap="round"{dash}/>'
-        )
-
-        # Build link badge text (port + VLAN + PoE wattage)
+    def _format_badge(lk: dict[str, Any], is_endpoint_link: bool) -> str:
+        pa, pb = lk["port_a"], lk["port_b"]
+        has_poe = bool(lk["poe_watts"])
+        # Strip raw MAC addresses or dummy "eth0" from endpoint badges to keep pills clean
+        show_pb = bool(pb) and not _is_mac_like(pb) and not (is_endpoint_link and pb.lower() == "eth0")
         badge_parts = []
-        if lk["port_a"] and lk["port_b"]:
-            badge_parts.append(f"{lk['port_a']}↔{lk['port_b']}")
-        elif lk["port_a"] or lk["port_b"]:
-            badge_parts.append(lk["port_a"] or lk["port_b"])
+        if pa and show_pb:
+            badge_parts.append(f"{pa}↔{pb}")
+        elif pa or (pb and not _is_mac_like(pb)):
+            badge_parts.append(pa or pb)
         if lk["vlan"] and lk["vlan"] not in ("-", "trunk"):
             badge_parts.append(f"V{lk['vlan']}")
         if has_poe:
             badge_parts.append(f"⚡{lk['poe_watts']}W")
-        badge_txt = " · ".join(badge_parts) if badge_parts else lk["label"]
+        return " · ".join(badge_parts) if badge_parts else lk["label"]
 
-        if badge_txt:
-            badge_w = max(46, min(230, len(badge_txt) * 5.6 + 12))
-            b_bg = pal["poe_bg"] if has_poe else pal["pill_bg"]
-            b_bd = pal["poe_border"] if has_poe else pal["pill_border"]
-            b_fg = pal["poe_fg"] if has_poe else pal["pill_fg"]
-            bx_r = max(42.0, min(canvas_w - 42.0 - badge_w, mid_x - badge_w / 2))
-            bx_t = bx_r + badge_w / 2
-            parts.append(
-                f'<rect x="{bx_r:.1f}" y="{lbl_y - 10:.1f}" width="{badge_w:.1f}" height="15" '
-                f'rx="4" fill="{b_bg}" stroke="{b_bd}" stroke-width="1"/>'
-            )
-            parts.append(
-                f'<text x="{bx_t:.1f}" y="{lbl_y + 1:.1f}" fill="{b_fg}" '
-                f'font-size="8.6" font-weight="700" text-anchor="middle">{_esc(badge_txt[:36])}</text>'
-            )
+    def _emit_badge(cx: float, cy: float, txt: str, has_poe: bool, max_w: float) -> None:
+        if not txt:
+            return
+        shown = txt[:30]
+        bw = max(44.0, min(max_w, len(shown) * 5.4 + 14.0))
+        bh = 16.0
+        tx, ty = _place_badge(cx, cy, bw, bh, occupied_boxes, canvas_w, canvas_h, max_y=ly - 6.0)
+        b_bg = pal["poe_bg"] if has_poe else pal["pill_bg"]
+        b_bd = pal["poe_border"] if has_poe else pal["pill_border"]
+        b_fg = pal["poe_fg"] if has_poe else pal["pill_fg"]
+        badge_elems.append(
+            f'  <rect x="{tx - bw/2:.1f}" y="{ty - bh/2:.1f}" width="{bw:.1f}" height="{bh:.1f}" '
+            f'rx="4" fill="{b_bg}" stroke="{b_bd}" stroke-width="1"/>'
+        )
+        badge_elems.append(
+            f'  <text x="{tx:.1f}" y="{ty + 3.2:.1f}" fill="{b_fg}" '
+            f'font-size="8.4" font-weight="700" text-anchor="middle">{_esc(shown)}</text>'
+        )
 
-    # Nodes
+    # Separate endpoint links (Layer <4 <-> Layer 4) from infra links (Layers 0-3)
+    ep_links: list[dict[str, Any]] = []
+    infra_links: list[dict[str, Any]] = []
+    for lk in valid_links:
+        a, b = lk["a"], lk["b"]
+        if (a["layer"] == 4 and b["layer"] < 4) or (b["layer"] == 4 and a["layer"] < 4):
+            parent, child = (a, b) if a["layer"] < b["layer"] else (b, a)
+            pa, pb = (lk["port_a"], lk["port_b"]) if a is parent else (lk["port_b"], lk["port_a"])
+            ep_links.append({**lk, "parent": parent, "child": child, "port_a": pa, "port_b": pb})
+        else:
+            infra_links.append(lk)
+
+    # 1) Infra links (Layers 0-3)
+    pending_infra_badges: list[tuple[float, float, str, bool]] = []
+    for idx, lk in enumerate(infra_links):
+        a, b = lk["a"], lk["b"]
+        has_poe = bool(lk["poe_watts"])
+        color, sw, dash = _link_style(a, b, lk["category"].lower(), has_poe)
+        a_bot = node_card_meta[a["id"]]["bot_y"] + 4
+        b_bot = node_card_meta[b["id"]]["bot_y"] + 4
+        a_top = a["y"] - a["h"] * 0.42
+        b_top = b["y"] - b["h"] * 0.42
+
+        if a["layer"] == b["layer"]:
+            x1, y1 = a["x"], a_top
+            x2, y2 = b["x"], b_top
+            lane_y = min(y1, y2) - 24 - (idx % 4) * 18
+            path_d = f"M {x1:.1f},{y1:.1f} L {x1:.1f},{lane_y:.1f} L {x2:.1f},{lane_y:.1f} L {x2:.1f},{y2:.1f}"
+            mid_x, mid_y = (x1 + x2) / 2.0, lane_y
+        else:
+            hi, lo = (a, b) if a["layer"] < b["layer"] else (b, a)
+            x1, y1 = hi["x"], node_card_meta[hi["id"]]["bot_y"] + 3
+            x2, y2 = lo["x"], lo["y"] - lo["h"] * 0.42
+            gap = max(24.0, y2 - y1)
+            mid_y = y1 + gap * (0.34 + (idx % 5) * 0.08)
+            path_d = f"M {x1:.1f},{y1:.1f} L {x1:.1f},{mid_y:.1f} L {x2:.1f},{mid_y:.1f} L {x2:.1f},{y2:.1f}"
+            mid_x = (x1 + x2) / 2.0
+
+        link_elems.append(
+            f'  <path d="{path_d}" fill="none" stroke="{color}" stroke-width="{sw}" '
+            f'stroke-linejoin="round" stroke-linecap="round"{dash}/>'
+        )
+        pending_infra_badges.append((mid_x, mid_y, _format_badge(lk, is_endpoint_link=False), has_poe))
+
+    # 2) Clean zero-crossing trunk/bus routing for Layer-4 endpoints
+    ep_groups: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for lk in ep_links:
+        key = (lk["parent"]["id"], lk["child"].get("row_idx", 0))
+        ep_groups.setdefault(key, []).append(lk)
+
+    l4_band_top = band_top_map.get(4, 500.0)
+    left_side_slot = 0
+    right_side_slot = 0
+    row0_bus_slot = 0
+    pending_ep_badges: list[tuple[float, float, str, bool]] = []
+
+    for (_pid, r_idx), grp in ep_groups.items():
+        grp.sort(key=lambda x: x["child"]["x"])
+        parent = grp[0]["parent"]
+        p_bot = node_card_meta[parent["id"]]["bot_y"] + 3
+        p_x = parent["x"]
+
+        if r_idx == 0:
+            bus_y = min(l4_band_top + 16.0 + (row0_bus_slot % 6) * 8.0, grp[0]["child"]["y"] - grp[0]["child"]["h"] / 2.0 - 38.0)
+            row0_bus_slot += 1
+            for lk in grp:
+                ch = lk["child"]
+                has_poe = bool(lk["poe_watts"])
+                color, sw, dash = _link_style(parent, ch, lk["category"].lower(), has_poe)
+                cx = ch["x"]
+                cy_top = ch["y"] - ch["h"] / 2.0 - 3.0
+                path_d = f"M {p_x:.1f},{p_bot:.1f} L {p_x:.1f},{bus_y:.1f} L {cx:.1f},{bus_y:.1f} L {cx:.1f},{cy_top:.1f}"
+                link_elems.append(
+                    f'  <path d="{path_d}" fill="none" stroke="{color}" stroke-width="{sw}" '
+                    f'stroke-linejoin="round" stroke-linecap="round"{dash}/>'
+                )
+                pending_ep_badges.append((cx, cy_top - 16.0, _format_badge(lk, is_endpoint_link=True), has_poe))
+        else:
+            # Route deep rows along empty LEFT/RIGHT outer corridor so wires NEVER slice through Row 0 icons
+            use_left = p_x <= canvas_w / 2.0
+            if use_left:
+                side_x = 56.0 + (left_side_slot % 5) * 11.0
+                left_side_slot += 1
+            else:
+                side_x = canvas_w - 56.0 - (right_side_slot % 5) * 11.0
+                right_side_slot += 1
+            upper_y = p_bot + 16.0 + ((left_side_slot + right_side_slot) % 5) * 7.0
+            gutter_base = grp[0]["child"]["y"] - grp[0]["child"]["h"] / 2.0 - 38.0
+            for j, lk in enumerate(grp):
+                ch = lk["child"]
+                has_poe = bool(lk["poe_watts"])
+                color, sw, dash = _link_style(parent, ch, lk["category"].lower(), has_poe)
+                cx = ch["x"]
+                cy_top = ch["y"] - ch["h"] / 2.0 - 3.0
+                gy = gutter_base - (j % 3) * 5.0
+                path_d = (
+                    f"M {p_x:.1f},{p_bot:.1f} L {p_x:.1f},{upper_y:.1f} "
+                    f"L {side_x:.1f},{upper_y:.1f} L {side_x:.1f},{gy:.1f} "
+                    f"L {cx:.1f},{gy:.1f} L {cx:.1f},{cy_top:.1f}"
+                )
+                link_elems.append(
+                    f'  <path d="{path_d}" fill="none" stroke="{color}" stroke-width="{sw}" '
+                    f'stroke-linejoin="round" stroke-linecap="round"{dash}/>'
+                )
+                pending_ep_badges.append((cx, cy_top - 16.0, _format_badge(lk, is_endpoint_link=True), has_poe))
+
+    # Emit links layer FIRST (behind everything)
+    parts.append('<g id="layer-links">')
+    parts.extend(link_elems)
+    parts.append("</g>")
+
+    # Emit nodes layer SECOND
+    parts.append('<g id="layer-nodes">')
     for n in norm_nodes:
         ix = n["x"] - n["w"] / 2
         iy = n["y"] - n["h"] / 2
         halo_r = max(n["w"], n["h"]) * 0.62
-        is_endpoint = n["icon"] in ENDPOINT_ICONS
-        has_card = (not is_endpoint) and bool(n["model"] or n["ios"] or n["sn"] or n["poe_summary"] or n["ports_summary"])
+        cm = node_card_meta[n["id"]]
 
         tip_lines = [f"{n['hostname']} ({n['ip'] or 'no IP'})"]
         if n["model"]:
@@ -711,72 +908,68 @@ def render_topology_svg(
             tip_lines.append(f"MAC: {n['mac']}")
 
         parts.append(
-            f'<g class="topo-node" data-id="{_esc(n["id"])}" data-ip="{_esc(n["ip"])}" '
+            f'  <g class="topo-node" data-id="{_esc(n["id"])}" data-ip="{_esc(n["ip"])}" '
             f'data-hostname="{_esc(n["hostname"])}" data-role="{_esc(n["role"])}">'
         )
-        parts.append(f'  <title>{_esc(" | ".join(tip_lines))} — Click to inspect</title>')
+        parts.append(f'    <title>{_esc(" | ".join(tip_lines))} — Click to inspect</title>')
         parts.append(
-            f'  <ellipse class="node-halo" cx="{n["x"]:.1f}" cy="{n["y"]:.1f}" '
+            f'    <ellipse class="node-halo" cx="{n["x"]:.1f}" cy="{n["y"]:.1f}" '
             f'rx="{halo_r:.1f}" ry="{n["h"]*0.68:.1f}" fill="none" stroke="{pal["link_core"]}" '
             f'stroke-width="2" stroke-opacity="0"/>'
         )
-        parts.append(f'  <use href="#{n["icon"]}" x="{ix:.1f}" y="{iy:.1f}"/>')
+        parts.append(f'    <use href="#{n["icon"]}" x="{ix:.1f}" y="{iy:.1f}"/>')
 
-        if has_card:
-            lines_card: list[tuple[str, str, str, str]] = []
-            lines_card.append((n["hostname"][:28], pal["label_fg"], "11", "700"))
-            if n["ip"]:
-                lines_card.append((n["ip"], pal["meta_fg"], "9.8", "600"))
-            hw_line = " | ".join(x for x in (n["model"][:20], n["ios"][:16]) if x)
-            if hw_line:
-                lines_card.append((hw_line, pal["muted_fg"], "8.8", "500"))
-            if n["sn"]:
-                lines_card.append((f"S/N: {n['sn'][:22]}", pal["muted_fg"], "8.5", "400"))
-            stat_line = " · ".join(x for x in (n["ports_summary"], n["poe_summary"]) if x)
-            if stat_line:
-                stat_col = pal["poe_fg"] if "W" in stat_line else pal["meta_fg"]
-                lines_card.append((stat_line[:36], stat_col, "8.6", "700"))
-
-            card_w = max(168, min(250, max(len(t) for t, *_ in lines_card) * 5.6 + 20))
-            card_h = 10 + len(lines_card) * 12.5
-            cx = max(42.0, min(canvas_w - 42.0 - card_w, n["x"] - card_w / 2))
-            cy = iy + n["h"] + 4
-            tx = cx + card_w / 2
+        if cm.get("has_card"):
+            card_w = cm["card_w"]
+            card_h = cm["card_h"]
+            cx = cm["cx"]
+            cy = cm["cy"]
+            tx = cx + card_w / 2.0
             parts.append(
-                f'  <rect x="{cx:.1f}" y="{cy:.1f}" width="{card_w:.1f}" height="{card_h:.1f}" '
+                f'    <rect x="{cx:.1f}" y="{cy:.1f}" width="{card_w:.1f}" height="{card_h:.1f}" '
                 f'rx="6" fill="{pal["card_bg"]}" stroke="{pal["card_border"]}" stroke-width="1"/>'
             )
             ty = cy + 13
-            for txt_l, col_l, fs_l, fw_l in lines_card:
+            for txt_l, col_l, fs_l, fw_l in cm["lines_card"]:
                 parts.append(
-                    f'  <text x="{tx:.1f}" y="{ty:.1f}" fill="{col_l}" font-size="{fs_l}" '
+                    f'    <text x="{tx:.1f}" y="{ty:.1f}" fill="{col_l}" font-size="{fs_l}" '
                     f'font-weight="{fw_l}" text-anchor="middle">{_esc(txt_l)}</text>'
                 )
                 ty += 12.5
         else:
             ty = iy + n["h"] + 13
             parts.append(
-                f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["label_fg"]}" font-size="10.2" '
+                f'    <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["label_fg"]}" font-size="10.2" '
                 f'font-weight="700" text-anchor="middle">{_esc(n["hostname"][:26])}</text>'
             )
             ty += 12.5
             sub_id = n["ip"] or n["mac"]
             if sub_id:
                 parts.append(
-                    f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["meta_fg"]}" font-size="9" '
+                    f'    <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["meta_fg"]}" font-size="9" '
                     f'font-weight="600" text-anchor="middle">{_esc(sub_id[:24])}</text>'
                 )
                 ty += 11.5
             sub_desc = n["vendor"] or n["model"]
             if sub_desc:
                 parts.append(
-                    f'  <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["muted_fg"]}" font-size="8.4" '
+                    f'    <text x="{n["x"]:.1f}" y="{ty:.1f}" fill="{pal["muted_fg"]}" font-size="8.4" '
                     f'text-anchor="middle">{_esc(sub_desc[:26])}</text>'
                 )
-        parts.append("</g>")
+        parts.append("  </g>")
+    parts.append("</g>")
+
+    # Emit badges layer LAST (always crisp on top of wires, zero overlap!)
+    for cx, cy, txt, has_poe in pending_infra_badges:
+        _emit_badge(cx, cy, txt, has_poe, max_w=205.0)
+    for cx, cy, txt, has_poe in pending_ep_badges:
+        _emit_badge(cx, cy, txt, has_poe, max_w=172.0)
+
+    parts.append('<g id="layer-badges">')
+    parts.extend(badge_elems)
+    parts.append("</g>")
 
     # Legend bar
-    ly = canvas_h - 82
     parts.append(
         f'<rect x="32" y="{ly}" width="{canvas_w - 64}" height="60" rx="10" '
         f'fill="{pal["legend_bg"]}" stroke="{pal["legend_border"]}" stroke-width="1.2"/>'

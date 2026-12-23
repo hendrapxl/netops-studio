@@ -1476,58 +1476,107 @@ function bindEvents() {
 }
 
 function showUpdateModal(info) {
-  const text = [
+  const localLbl = info.local_sha ? `v${info.local_version || "?"} (${info.local_sha})` : `v${info.local_version || "?"}`;
+  const remoteLbl = info.remote_sha ? `v${info.remote_version || "?"} (${info.remote_sha})` : `v${info.remote_version || "?"}`;
+  const lines = [
     `Update baru NetOps Studio tersedia di GitHub!`,
     ``,
-    `Versi lokal kamu : ${info.local_sha || "-"}`,
-    `Versi terbaru    : ${info.remote_sha || "-"} (${info.remote_date || "-"})`,
+    `Versi lokal kamu : ${localLbl}`,
+    `Versi terbaru    : ${remoteLbl}${info.remote_date ? " — " + info.remote_date : ""}`,
     `Ringkasan update : ${info.remote_message || "-"}`,
     ``,
     `Aman: folder data/ & logs/ (device, credential, backup, report) TIDAK tersentuh saat update.`,
     ``,
-    `--- Cara Update (Windows) ---`,
-    `Double-click file:  update.bat`,
-    `Atau via PowerShell:`,
-    `  .\\update.ps1`,
-    `Atau manual:`,
-    `  git pull --ff-only origin main`,
-    `  pip install -r requirements.txt`,
-    ``,
-    `--- Cara Update (Linux / macOS) ---`,
-    `  ./update.sh`,
-    `Atau manual:`,
-    `  git pull --ff-only origin main`,
-    `  python3 -m pip install -r requirements.txt`,
-    ``,
-    `Repo GitHub: ${info.repo_url || "https://github.com/hendrapxl/netops-studio"}`,
-  ].join("\n");
-  openModal("Update NetOps Studio Tersedia", text);
+  ];
+  if (info.can_self_update) {
+    lines.push(
+      `--- Opsi 1: Otomatis dari Web App ---`,
+      `Klik tombol "Update Sekarang (1-Klik)" di banner kuning atas, lalu restart aplikasi.`,
+      ``,
+      `--- Opsi 2: Script 1-Klik / Manual ---`,
+      `Windows     : double-click update.bat  (atau .\\update.ps1)`,
+      `Linux/macOS : ./update.sh`,
+      `Manual      : git pull --ff-only origin main && pip install -r requirements.txt`
+    );
+  } else {
+    lines.push(
+      `--- Cara Update (Download ZIP GitHub) ---`,
+      `1. Download ZIP terbaru dari GitHub`,
+      `2. Extract & timpa file kode (JANGAN hapus folder data/)`,
+      `3. Jalankan: pip install -r requirements.txt`,
+      `4. Restart aplikasi (start.bat / ./start.sh)`
+    );
+  }
+  lines.push(``, `Repo GitHub: ${info.repo_url || "https://github.com/hendrapxl/netops-studio"}`);
+  openModal("Update NetOps Studio Tersedia", lines.join("\n"));
+}
+
+async function applySelfUpdate() {
+  if (!confirm("Tarik update terbaru dari GitHub sekarang? Folder data/ kamu tetap aman.")) return;
+  const btn = $("#btn-apply-update-now");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Updating...";
+  }
+  toast("Menarik update terbaru dari GitHub...");
+  try {
+    const res = await api("/api/update-apply", { method: "POST", body: "{}" });
+    const out = [res.message || ""];
+    if (res.git_output) out.push("", "--- git pull ---", res.git_output);
+    if (res.pip_output) out.push("", "--- pip install ---", res.pip_output);
+    openModal(res.ok ? "Update Selesai" : "Update Gagal", out.join("\n"));
+    if (res.ok) {
+      toast("Update selesai! Restart aplikasi untuk memuat versi baru.");
+      const banner = $("#global-update-banner");
+      if (banner) banner.style.display = "none";
+      const nb = $("#btn-update-notice");
+      if (nb) nb.style.display = "none";
+    } else {
+      toast(res.message || "Update gagal.", "err");
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Update Sekarang (1-Klik)";
+      }
+    }
+  } catch (e) {
+    toast(e.message, "err");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Update Sekarang (1-Klik)";
+    }
+  }
 }
 
 async function checkForUpdates() {
   try {
     const info = await api("/api/update-check");
     if (!info || !info.update_available) return;
+    const tagVer = info.remote_version && info.remote_version !== info.local_version
+      ? `v${info.remote_version}`
+      : (info.remote_sha || "new");
     const btn = $("#btn-update-notice");
     if (btn) {
-      btn.textContent = `Update Available (${info.remote_sha})`;
+      btn.textContent = `Update Available (${tagVer})`;
       btn.style.display = "inline-flex";
       btn.onclick = () => showUpdateModal(info);
     }
-    const banner = $("#qs-update-banner");
+    const banner = $("#global-update-banner");
     if (banner) {
       banner.style.display = "block";
       banner.innerHTML = `<div class="card" style="border-color:#f59e0b;background:rgba(245,158,11,0.12);margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
         <div>
-          <b>Update Baru Tersedia (${esc(info.local_sha)} → ${esc(info.remote_sha)})</b>
+          <b>Update Baru Tersedia (${esc(info.local_sha || "v" + info.local_version)} → ${esc(tagVer)})</b>
           <div class="muted">${esc(info.remote_message || "New features & improvements available on GitHub.")} · Data lokal kamu tetap aman.</div>
         </div>
         <div class="btn-row-tight">
-          <button class="btn btn-sm" id="btn-qs-update-guide" style="background:#f59e0b;color:#111827;font-weight:700">Cara Update</button>
-          <a class="btn btn-ghost btn-sm" href="${esc(info.repo_url)}" target="_blank" rel="noopener">Lihat GitHub ↗</a>
+          ${info.can_self_update ? `<button class="btn btn-sm" id="btn-apply-update-now" style="background:#f59e0b;color:#111827;font-weight:700">Update Sekarang (1-Klik)</button>` : ""}
+          <button class="btn btn-ghost btn-sm" id="btn-qs-update-guide">Cara Update</button>
+          <a class="btn btn-ghost btn-sm" href="${esc(info.repo_url)}" target="_blank" rel="noopener">GitHub ↗</a>
           <button class="btn btn-ghost btn-xs" id="btn-qs-update-dismiss" title="Tutup">✕</button>
         </div>
       </div>`;
+      const applyBtn = $("#btn-apply-update-now");
+      if (applyBtn) applyBtn.onclick = applySelfUpdate;
       const guideBtn = $("#btn-qs-update-guide");
       if (guideBtn) guideBtn.onclick = () => showUpdateModal(info);
       const disBtn = $("#btn-qs-update-dismiss");
@@ -1549,4 +1598,5 @@ async function checkForUpdates() {
     displayTopoAsset(state.topologies[0]);
   }
   checkForUpdates();
+  setInterval(checkForUpdates, 30 * 60 * 1000);
 })();
