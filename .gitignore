@@ -1,0 +1,19 @@
+# Local runtime data (inventories, credentials, backups, topologies, OUI cache)
+data/
+logs/
+backups/
+generated/
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db
+*.tmp

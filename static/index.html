@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetOps Studio — Multi-Vendor Network Operations</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28">
+            <rect x="2" y="2" width="28" height="28" rx="7" fill="url(#lg)"/>
+            <defs>
+              <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#2563EB"/>
+                <stop offset="100%" stop-color="#06B6D4"/>
+              </linearGradient>
+            </defs>
+            <path d="M9 11h14M9 16h14M9 21h9" stroke="#FFF" stroke-width="2.2" stroke-linecap="round"/>
+            <circle cx="22" cy="21" r="2.2" fill="#4ADE80"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">NetOps Studio</div>
+          <div class="brand-sub">Multi-Vendor Read-Only Workbench · Topology · Batch Inventory · Backup</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="stat-pills" id="header-stats">
+          <span class="pill">Sites: <b id="stat-sites">0</b></span>
+          <span class="pill">Devices: <b id="stat-devices">0</b></span>
+          <span class="pill">VLANs: <b id="stat-vlans">0</b></span>
+          <span class="pill">Creds: <b id="stat-creds">0</b></span>
+        </div>
+        <span class="badge-ro" title="All SSH operations strictly enforce read-only commands">READ-ONLY GUARD</span>
+        <button class="btn btn-ghost btn-sm" id="btn-refresh-ws" title="Reload workspace">Refresh</button>
+      </div>
+    </header>
+
+    <!-- Primary Navigation Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="quickstart">Quick Start</button>
+      <button class="tab" data-tab="inspect">Switch &amp; Port Check</button>
+      <button class="tab" data-tab="topology">Topology Studio</button>
+      <button class="tab" data-tab="devices">Devices, Batch &amp; Credentials</button>
+      <button class="tab" data-tab="backup">Backup Config</button>
+      <button class="tab" data-tab="cli">Show CLI (Read-Only)</button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="content">
+      <!-- TAB 1: QUICK START -->
+      <section class="tab-panel active" id="panel-quickstart">
+        <div class="hero-card">
+          <div>
+            <h1>Selamat datang di NetOps Studio 👋</h1>
+            <p class="hero-sub">
+              Aplikasi web lokal <b>read-only</b> untuk cek perangkat jaringan, tarik backup config, jalankan perintah <code>show/display</code> batch, dan generate topologi 3D isometric — mendukung <b>30 driver multi-vendor</b> termasuk Cisco, MikroTik, Aruba/HPE, Fortinet, Palo Alto, Juniper, Huawei, Arista, Ubiquiti, Ruijie, Dell, Extreme, F5, dan lainnya.
+            </p>
+          </div>
+          <div class="qs-status-strip">
+            <div class="qs-stat"><span class="lbl">Sites Siap</span><b id="qs-sites">0</b></div>
+            <div class="qs-stat"><span class="lbl">Devices</span><b id="qs-devices">0</b></div>
+            <div class="qs-stat"><span class="lbl">Profil SSH</span><b id="qs-creds">0</b></div>
+            <div class="qs-stat"><span class="lbl">Topologi</span><b id="qs-topos">0</b></div>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="card qs-step">
+            <div class="step-badge">LANGKAH 1</div>
+            <h3>Atur Profil SSH &amp; Import Device</h3>
+            <p class="muted">Simpan username/password SSH cukup sekali (tersimpan aman di file lokal <code>data/credentials.json</code>, tidak ikut ke GitHub). Kalau device banyak, upload file <code>.csv/.xlsx/.txt</code> atau copy-paste sekaligus.</p>
+            <button class="btn btn-primary btn-sm" data-goto="devices">Buka Devices &amp; Credentials →</button>
+          </div>
+          <div class="card qs-step">
+            <div class="step-badge">LANGKAH 2</div>
+            <h3>Cek Perangkat, Port &amp; Backup</h3>
+            <p class="muted">Pilih site &amp; device untuk melihat status port, PoE, MAC/OUI, CDP/LLDP neighbor, dan diff config. Atau tarik backup running-config banyak perangkat sekaligus dalam 1 file ZIP.</p>
+            <div class="btn-row-tight">
+              <button class="btn btn-accent btn-sm" data-goto="inspect">Switch Check →</button>
+              <button class="btn btn-ghost btn-sm" data-goto="backup">Backup ZIP →</button>
+            </div>
+          </div>
+          <div class="card qs-step">
+            <div class="step-badge">LANGKAH 3</div>
+            <h3>Lihat &amp; Generate Topologi</h3>
+            <p class="muted">Buka diagram topologi yang sudah ada di galeri atau auto-generate topologi baru dari link tersimpan / live CDP-LLDP. Klik node perangkat untuk langsung lompat ke inspeksi live.</p>
+            <button class="btn btn-primary btn-sm" data-goto="topology">Buka Topology Studio →</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Format File Export (Konsisten &amp; Standalone)</h3></div>
+            <ul class="clean-list">
+              <li><b>Topologi:</b> <code>.svg</code> (vektor tajam dengan 15 ikon 3D tertanam) dan <code>.png</code> (raster resolusi tinggi).</li>
+              <li><b>Backup Config:</b> <code>&lt;IP&gt;_&lt;Hostname&gt;_running-config.txt</code> per site + arsip <code>backup_&lt;timestamp&gt;.zip</code>.</li>
+              <li><b>Inventory Devices:</b> <code>netops_devices_export.csv</code> (bersih tanpa password plaintext).</li>
+              <li><b>Keamanan GitHub:</b> Semua data pribadi tersimpan di folder <code>data/</code> dan <code>logs/</code> yang otomatis diabaikan <code>.gitignore</code>.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Vendor &amp; Produk yang Didukung (30 Driver)</h3></div>
+            <div class="vendor-wall" id="qs-vendor-wall">
+              <span class="v-badge">Cisco IOS / NX-OS / XR / ASA / FTD / SMB</span>
+              <span class="v-badge">MikroTik RouterOS &amp; SwOS</span>
+              <span class="v-badge">Aruba AOS-CX / AOS / AOS-Switch</span>
+              <span class="v-badge">HPE ProCurve &amp; Comware</span>
+              <span class="v-badge">Fortinet FortiGate</span>
+              <span class="v-badge">Palo Alto PAN-OS</span>
+              <span class="v-badge">Check Point Gaia</span>
+              <span class="v-badge">Sophos SFOS</span>
+              <span class="v-badge">Juniper Junos</span>
+              <span class="v-badge">Huawei VRP</span>
+              <span class="v-badge">Arista EOS</span>
+              <span class="v-badge">Ubiquiti Edge / UniFi</span>
+              <span class="v-badge">Ruijie RGOS</span>
+              <span class="v-badge">Dell OS10 &amp; Force10</span>
+              <span class="v-badge">Extreme EXOS</span>
+              <span class="v-badge">F5 BIG-IP TMSH</span>
+              <span class="v-badge">VyOS</span>
+              <span class="v-badge">Linux SSH</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SWITCH & PORT CHECK -->
+      <section class="tab-panel" id="panel-inspect">
+        <div class="card">
+          <div class="card-head">
+            <h2>Live Device, Port &amp; Change Inspection</h2>
+            <span class="muted">Pilih site &amp; device, lalu klik tombol aksi di bawah</span>
+          </div>
+
+          <div class="grid-3">
+            <label>Site Filter
+              <select id="ins-site"></select>
+            </label>
+            <label>Select Device
+              <select id="ins-device"></select>
+            </label>
+            <label>Port (opsional, untuk cek 1 port)
+              <input id="ins-port" placeholder="e.g. Gi1/0/24 or ether1" />
+            </label>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-ins-switch">Inspect Full Device</button>
+            <button class="btn btn-accent" id="btn-ins-port">Inspect Port</button>
+            <button class="btn btn-warn" id="btn-check-changes">Check Config &amp; Port Changes</button>
+          </div>
+
+          <details class="adv-panel">
+            <summary>Opsi Lanjutan / Advanced Options (Ad-hoc IP, Baseline, Credential Override)</summary>
+            <div class="adv-body">
+              <div class="grid-3">
+                <label>Target IP Ad-hoc (menimpa dropdown)
+                  <input id="ins-ip" placeholder="e.g. 10.10.0.11" />
+                </label>
+                <label>Auth Profile
+                  <select id="global-cred-select"></select>
+                </label>
+                <label>Baseline Comparison
+                  <select id="ins-baseline"><option value="">Auto (Latest Backup)</option></select>
+                </label>
+              </div>
+              <div class="form-row" style="margin-top:10px">
+                <input id="inline-user" placeholder="Inline SSH Username (opsional)" />
+                <input id="inline-pass" type="password" placeholder="Inline SSH Password" />
+                <input id="inline-secret" type="password" placeholder="Enable Secret (opsional)" />
+                <span class="muted">Inline override hanya dipakai sekali &amp; tidak disimpan ke disk.</span>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div id="inspect-output" class="output-area">
+          <div class="empty-state">Pilih device atau masukkan IP ad-hoc untuk cek status live, PoE, MAC/OUI, CDP/LLDP neighbor, dan config diff.</div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TOPOLOGY STUDIO -->
+      <section class="tab-panel" id="panel-topology">
+        <div class="card">
+          <div class="card-head">
+            <h2>Interactive Topology Studio</h2>
+            <span class="muted">15 ikon 3D isometric · Scroll zoom, drag pan · Klik node untuk inspeksi live</span>
+          </div>
+          <div class="grid-3">
+            <label>Site Scope
+              <select id="topo-site"></select>
+            </label>
+            <label>Source Mode
+              <select id="topo-mode">
+                <option value="saved">Saved Workspace Links (Cepat)</option>
+                <option value="live">Live CDP/LLDP/MNDP Discovery (SSH)</option>
+              </select>
+            </label>
+            <label>Theme
+              <select id="topo-theme">
+                <option value="light">Light (Report / Print)</option>
+                <option value="dark">Dark (NOC Dashboard)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-topo-generate">Generate Topology</button>
+            <label class="btn btn-ghost btn-sm file-btn">Upload Diagram (.svg/.png/.jpg)
+              <input type="file" id="topo-upload-input" accept=".svg,.png,.jpg,.jpeg,.webp" hidden />
+            </label>
+          </div>
+
+          <details class="adv-panel">
+            <summary>Opsi Lanjutan / Advanced Options (Judul Kustom, AP, Simpan Galeri)</summary>
+            <div class="adv-body">
+              <div class="grid-3">
+                <label>Diagram Title (opsional)
+                  <input id="topo-title" placeholder="Auto-generated if blank" />
+                </label>
+                <label class="chk" style="margin-top:18px"><input type="checkbox" id="topo-include-aps" /> Include Access Points</label>
+                <label class="chk" style="margin-top:18px"><input type="checkbox" id="topo-save-gallery" checked /> Save to Gallery</label>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <div class="topo-layout">
+          <div class="card topo-viewer-card">
+            <div class="viewer-toolbar">
+              <div class="viewer-title" id="topo-current-title">No topology loaded</div>
+              <div class="viewer-tools">
+                <button class="btn btn-ghost btn-xs" id="btn-zoom-out" title="Zoom Out">-</button>
+                <span class="zoom-readout" id="topo-zoom-pct">100%</span>
+                <button class="btn btn-ghost btn-xs" id="btn-zoom-in" title="Zoom In">+</button>
+                <button class="btn btn-ghost btn-xs" id="btn-zoom-reset" title="Reset View">Reset</button>
+                <button class="btn btn-ghost btn-xs" id="btn-topo-dl-svg" disabled>Download SVG</button>
+                <button class="btn btn-accent btn-xs" id="btn-topo-dl-png" disabled>Export PNG</button>
+              </div>
+            </div>
+            <div class="topo-viewport" id="topo-viewport">
+              <div class="topo-stage" id="topo-stage">
+                <div class="empty-state">Generate topologi baru atau pilih diagram dari galeri di sebelah kanan.</div>
+              </div>
+            </div>
+            <div class="viewer-hint">Scroll untuk zoom · Drag untuk geser · Klik node perangkat di SVG hasil generate untuk langsung cek live.</div>
+          </div>
+
+          <aside class="card topo-gallery-card">
+            <div class="card-head">
+              <h3>Saved Gallery</h3>
+              <span class="muted" id="topo-count">0</span>
+            </div>
+            <div class="gallery-list" id="topo-gallery-list"></div>
+          </aside>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Built-in Isometric Icon Asset Library (15 Icons)</h3>
+            <span class="muted">Tertanam standalone di setiap file SVG yang di-export</span>
+          </div>
+          <div class="icon-strip" id="topo-icon-strip"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: DEVICES, BATCH & CREDENTIALS -->
+      <section class="tab-panel" id="panel-devices">
+        <div class="grid-2">
+          <!-- Credential Profiles -->
+          <div class="card">
+            <div class="card-head">
+              <h2>Credential Profiles</h2>
+              <span class="muted">Lokal di <code>data/credentials.json</code> · Masked di UI</span>
+            </div>
+            <form id="form-cred" class="stack-form">
+              <input type="hidden" id="cred-id" />
+              <div class="grid-2-tight">
+                <input id="cred-name" placeholder="Profile Name (e.g. Core-IOS)" required />
+                <input id="cred-user" placeholder="SSH Username" required />
+                <input id="cred-pass" type="password" placeholder="SSH Password" />
+                <input id="cred-secret" type="password" placeholder="Enable Secret (optional)" />
+                <select id="cred-dtype" class="driver-select"></select>
+                <input id="cred-port" type="number" value="22" placeholder="SSH Port" />
+              </div>
+              <div class="btn-row">
+                <label class="chk"><input type="checkbox" id="cred-default" /> Set as Default</label>
+                <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-cred-clear">Clear</button>
+              </div>
+            </form>
+            <div class="table-wrap compact" id="cred-table-wrap"></div>
+          </div>
+
+          <!-- Sites Manager -->
+          <div class="card">
+            <div class="card-head">
+              <h2>Sites</h2>
+              <span class="muted">Mengelompokkan device, backup, VLAN &amp; topologi</span>
+            </div>
+            <form id="form-site" class="stack-form">
+              <div class="grid-2-tight">
+                <input id="site-code" placeholder="Code (e.g. SITE-HQ)" required />
+                <input id="site-name" placeholder="Display Name (e.g. Headquarters)" required />
+                <input id="site-gw" placeholder="Default Gateway (optional)" />
+                <select id="site-cred"><option value="">Use Default Credential</option></select>
+              </div>
+              <div class="btn-row">
+                <button type="submit" class="btn btn-primary btn-sm">Add / Update Site</button>
+              </div>
+            </form>
+            <div class="table-wrap compact" id="site-table-wrap"></div>
+          </div>
+        </div>
+
+        <!-- Batch Import Card -->
+        <div class="card">
+          <div class="card-head">
+            <h2>Batch Import Devices, VLANs &amp; Network Workbooks</h2>
+            <div class="btn-row-tight">
+              <a class="btn btn-ghost btn-xs" href="/api/templates/devices.csv" download>Sample Devices CSV</a>
+              <a class="btn btn-ghost btn-xs" href="/api/templates/vlans.csv" download>Sample VLANs CSV</a>
+              <a class="btn btn-ghost btn-xs" href="/api/devices/export" download>Export Devices CSV</a>
+            </div>
+          </div>
+          <div class="grid-4">
+            <label>Default Site
+              <select id="imp-default-site"></select>
+            </label>
+            <label>Default Driver
+              <select id="imp-default-dtype" class="driver-select"></select>
+            </label>
+            <label>Default Credential
+              <select id="imp-default-cred"></select>
+            </label>
+            <label>Import Mode
+              <select id="imp-mode">
+                <option value="merge">Merge (Add / Update)</option>
+                <option value="replace">Replace Workspace</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-2">
+            <div class="dropzone" id="imp-dropzone">
+              <p><b>Upload File:</b> <code>.csv</code>, <code>.xlsx</code> (flat list atau workbook multi-sheet), atau <code>.txt</code></p>
+              <input type="file" id="imp-file-input" accept=".csv,.xlsx,.txt" />
+            </div>
+            <div>
+              <textarea id="imp-paste-text" rows="4" placeholder="Atau copy-paste banyak baris di sini:&#10;10.10.0.1,HQ-RTR-01,SITE-HQ,mikrotik_routeros,admin,SecretPass&#10;10.10.0.11,HQ-SW-01,SITE-HQ,cisco_ios"></textarea>
+              <div class="btn-row">
+                <button class="btn btn-primary btn-sm" id="btn-imp-paste">Import Pasted Lines</button>
+              </div>
+            </div>
+          </div>
+          <div id="imp-result" class="muted"></div>
+        </div>
+
+        <!-- Single Device Add + Inventory Table -->
+        <div class="card">
+          <div class="card-head">
+            <h2>Device Inventory</h2>
+            <div class="filter-bar">
+              <select id="dev-filter-site" class="input-sm"></select>
+              <input id="dev-search" class="input-sm" placeholder="Search hostname, IP, model..." />
+            </div>
+          </div>
+          <form id="form-device" class="inline-form">
+            <input id="dev-ip" placeholder="IP *" required />
+            <input id="dev-hostname" placeholder="Hostname *" required />
+            <select id="dev-site"></select>
+            <input id="dev-role" placeholder="Role (e.g. Router / Switch / Firewall)" value="Access / Dist (L2)" />
+            <input id="dev-model" placeholder="Model" />
+            <select id="dev-dtype" class="driver-select"></select>
+            <select id="dev-cred"><option value="">Site/Default Cred</option></select>
+            <button type="submit" class="btn btn-primary btn-sm">Add / Save</button>
+          </form>
+          <div class="table-wrap" id="dev-table-wrap"></div>
+        </div>
+
+        <!-- VLAN Manager -->
+        <div class="card">
+          <div class="card-head">
+            <h2>VLAN Manager</h2>
+            <div class="filter-bar">
+              <select id="vlan-filter-site" class="input-sm"></select>
+              <label class="btn btn-ghost btn-xs file-btn">Import VLANs (.csv/.xlsx)
+                <input type="file" id="vlan-file-input" accept=".csv,.xlsx" hidden />
+              </label>
+            </div>
+          </div>
+          <form id="form-vlan" class="inline-form">
+            <input id="vlan-id" type="number" min="1" max="4094" placeholder="VLAN ID *" required style="max-width:100px" />
+            <input id="vlan-name" placeholder="Name *" required />
+            <input id="vlan-cidr" placeholder="CIDR (e.g. 10.10.10.0/24)" />
+            <input id="vlan-gw" placeholder="Gateway" />
+            <input id="vlan-remarks" placeholder="Remarks" />
+            <button type="submit" class="btn btn-primary btn-sm">Add VLAN</button>
+          </form>
+          <div class="table-wrap compact" id="vlan-table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: BACKUP CONFIG -->
+      <section class="tab-panel" id="panel-backup">
+        <div class="card">
+          <div class="card-head">
+            <h2>Parallel Configuration Backup</h2>
+            <span class="muted">Mendukung backup config semua vendor (<code>show running-config</code>, <code>/export terse</code>, <code>display current-configuration</code>, dll.)</span>
+          </div>
+          <div class="grid-2">
+            <div>
+              <div class="checklist-tools">
+                <select id="bk-site-filter" class="input-sm"></select>
+                <button class="btn btn-ghost btn-xs" id="btn-bk-all">Select Visible</button>
+                <button class="btn btn-ghost btn-xs" id="btn-bk-none">Clear</button>
+              </div>
+              <div class="device-checklist" id="bk-checklist"></div>
+            </div>
+            <div>
+              <label>Additional Ad-hoc IPs (opsional, satu per baris)
+                <textarea id="bk-adhoc" rows="5" placeholder="10.10.0.50&#10;10.10.0.51"></textarea>
+              </label>
+              <div class="btn-row">
+                <label class="chk"><input type="checkbox" id="bk-audit" /> Include full read-only audit snapshot (Cisco IOS)</label>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" id="btn-bk-run">Start Parallel Backup</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="bk-result" class="output-area"></div>
+        <div class="card">
+          <div class="card-head">
+            <h3>Saved Backup Batches</h3>
+            <button class="btn btn-ghost btn-xs" id="btn-bk-refresh">Refresh</button>
+          </div>
+          <div id="bk-batches"></div>
+        </div>
+      </section>
+
+      <!-- TAB 6: SHOW CLI -->
+      <section class="tab-panel" id="panel-cli">
+        <div class="card">
+          <div class="card-head">
+            <h2>Batch Show CLI (Strict Read-Only Guard)</h2>
+            <span class="badge-ro">show / display / get / print / export</span>
+          </div>
+          <div class="grid-2">
+            <div>
+              <div class="checklist-tools">
+                <select id="cli-site-filter" class="input-sm"></select>
+                <button class="btn btn-ghost btn-xs" id="btn-cli-all">Select Visible</button>
+                <button class="btn btn-ghost btn-xs" id="btn-cli-none">Clear</button>
+              </div>
+              <div class="device-checklist" id="cli-checklist"></div>
+            </div>
+            <div>
+              <label>Additional Ad-hoc IPs (opsional)
+                <textarea id="cli-adhoc" rows="2" placeholder="10.10.0.50"></textarea>
+              </label>
+              <label>Read-Only Command
+                <input id="cli-cmd" value="show clock" placeholder="e.g. show interfaces status or /interface print" />
+              </label>
+              <div class="preset-groups">
+                <div class="preset-line"><span class="p-lbl">Cisco/Aruba:</span>
+                  <button class="chip" data-cmd="show clock">show clock</button>
+                  <button class="chip" data-cmd="show version">show version</button>
+                  <button class="chip" data-cmd="show interfaces status">show interfaces status</button>
+                  <button class="chip" data-cmd="show vlan brief">show vlan brief</button>
+                  <button class="chip" data-cmd="show cdp neighbors">show cdp neighbors</button>
+                </div>
+                <div class="preset-line"><span class="p-lbl">MikroTik:</span>
+                  <button class="chip" data-cmd="/system identity print">/system identity print</button>
+                  <button class="chip" data-cmd="/system resource print">/system resource print</button>
+                  <button class="chip" data-cmd="/interface print terse">/interface print terse</button>
+                  <button class="chip" data-cmd="/ip neighbor print">/ip neighbor print</button>
+                  <button class="chip" data-cmd="/export terse">/export terse</button>
+                </div>
+                <div class="preset-line"><span class="p-lbl">Forti / Juniper / Huawei:</span>
+                  <button class="chip" data-cmd="get system status">get system status</button>
+                  <button class="chip" data-cmd="show interfaces terse">show interfaces terse</button>
+                  <button class="chip" data-cmd="show lldp neighbors">show lldp neighbors</button>
+                  <button class="chip" data-cmd="display interface brief">display interface brief</button>
+                  <button class="chip" data-cmd="display vlan">display vlan</button>
+                </div>
+              </div>
+              <div class="btn-row">
+                <button class="btn btn-primary" id="btn-cli-run">Run Command</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="cli-result" class="output-area"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal for Config Viewer -->
+  <div class="modal hidden" id="modal">
+    <div class="modal-backdrop" id="modal-close-bg"></div>
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modal-title">Viewer</h3>
+        <button class="btn btn-ghost btn-xs" id="modal-close">Close</button>
+      </div>
+      <pre class="modal-body" id="modal-body"></pre>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toasts"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

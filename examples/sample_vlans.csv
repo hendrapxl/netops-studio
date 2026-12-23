@@ -1,0 +1,7 @@
+site_code,vlan_id,name,cidr,mask,gateway,status,remarks
+SITE-HQ,10,MGMT,10.10.10.0/24,255.255.255.0,10.10.10.1,up,Network management
+SITE-HQ,20,USERS,10.10.20.0/24,255.255.255.0,10.10.20.1,up,Corporate users
+SITE-HQ,30,CCTV,10.10.30.0/24,255.255.255.0,10.10.30.1,up,Security cameras
+SITE-HQ,40,GUEST,10.10.40.0/24,255.255.255.0,10.10.40.1,up,Guest Wi-Fi
+SITE-BR,10,MGMT,10.20.10.0/24,255.255.255.0,10.20.10.1,up,Branch management
+SITE-BR,20,USERS,10.20.20.0/24,255.255.255.0,10.20.20.1,up,Branch users

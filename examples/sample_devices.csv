@@ -1,0 +1,9 @@
+site_code,hostname,ip,role,model,sn,device_type,username,password,remarks
+SITE-HQ,HQ-RTR-01,10.10.0.1,Router,MikroTik CCR2004,MK00000001,mikrotik_routeros,,,Main edge router
+SITE-HQ,HQ-FW-01,10.10.0.2,Firewall,FortiGate 100F,FG00000001,fortinet,,,Perimeter firewall
+SITE-HQ,HQ-CORE-01,10.10.0.3,Core (L3),Cisco C9300-24T,FOC00000001,cisco_ios,,,HQ core switch
+SITE-HQ,HQ-ACC-01,10.10.0.11,Access / Dist (L2),WS-C2960X-24PS-L,FOC00000002,cisco_ios,,,Floor 1 access
+SITE-HQ,HQ-LB-01,10.10.0.20,Load Balancer,F5 BIG-IP i2600,F500000001,f5_tmsh,,,Application ADC
+SITE-BR,BR-CORE-01,10.20.0.1,Core (L3),Aruba 6300M,VN00000001,aruba_aoscx,,,Branch core switch
+SITE-BR,BR-SW-01,10.20.0.11,Access / Dist (L2),Juniper EX2300-24P,JN00000001,juniper_junos,,,Branch access switch
+SITE-BR,BR-SW-02,10.20.0.12,Access / Dist (L2),Huawei S5735-L24P,HW00000001,huawei,,,Warehouse switch
